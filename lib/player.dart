@@ -1984,8 +1984,11 @@ class _PlayerScreenState extends State<PlayerScreen>
     return found;
   }
 
-  double get _drawerH =>
-      MediaQuery.of(context).size.width < 780 ? 255.0 : kEpisodesH;
+  double get _drawerH {
+    final s = MediaQuery.of(context).size;
+    if (s.width >= 780) return kEpisodesH;
+    return (s.height * 0.48).clamp(165.0, 205.0);
+  }
 
   final PlayerHub hub = PlayerHub.instance;
   final PlayerPrefs prefs = PlayerPrefs.instance;
@@ -3860,32 +3863,34 @@ class _EpisodeDrawerState extends State<_EpisodeDrawer> {
   @override
   Widget build(BuildContext context) {
     final hub = widget.hub;
+    final isPhone = MediaQuery.of(context).size.width < 780;
+    final hPad = isPhone ? 16.0 : 32.0;
     return ClipRRect(
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
+      borderRadius: BorderRadius.vertical(top: Radius.circular(isPhone ? 22 : 30)),
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
         child: Container(
           // the same glass as the pause / seek buttons, drawn BEHIND the cards
           decoration: BoxDecoration(
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
+            borderRadius: BorderRadius.vertical(top: Radius.circular(isPhone ? 22 : 30)),
             gradient: _glassGradient,
             border: Border.all(color: _glassBorder, width: 1.4),
           ),
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const SizedBox(height: 10),
+            SizedBox(height: isPhone ? 7 : 10),
             Center(
               child: Container(
-                  width: 46,
-                  height: 5,
+                  width: isPhone ? 38 : 46,
+                  height: 4,
                   decoration: BoxDecoration(
                       color: Colors.white38,
                       borderRadius: BorderRadius.circular(3))),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(32, 8, 32, 2),
+              padding: EdgeInsets.fromLTRB(hPad, isPhone ? 4 : 8, hPad, 2),
               child: Row(children: [
-                Text('Episodes', style: displayStyle(18)),
+                Text('Episodes', style: displayStyle(isPhone ? 15.5 : 18)),
                 const SizedBox(width: 18),
                 Container(
                   padding:
@@ -3921,9 +3926,9 @@ class _EpisodeDrawerState extends State<_EpisodeDrawer> {
                 builder: (context, _) => ListView.separated(
                   controller: _scroll,
                   scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.fromLTRB(32, 6, 32, 8),
+                  padding: EdgeInsets.fromLTRB(hPad, isPhone ? 4 : 6, hPad, isPhone ? 6 : 8),
                   itemCount: _view.episodes.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: _gap),
+                  separatorBuilder: (_, __) => SizedBox(width: isPhone ? 10 : _gap),
                   itemBuilder: (_, i) => _card_(_view.episodes[i]),
                 ),
               ),
@@ -3938,7 +3943,7 @@ class _EpisodeDrawerState extends State<_EpisodeDrawer> {
     final hub = widget.hub;
     final item = widget.item;
     final isPhone = MediaQuery.of(context).size.width < 780;
-    final cardW = isPhone ? 185.0 : _card;
+    final cardW = isPhone ? 142.0 : _card;
     e.loadRuntime(item);
     final current = e == hub.episode;
     final parts = splitEpisode(e.name);
@@ -4010,16 +4015,17 @@ class _EpisodeDrawerState extends State<_EpisodeDrawer> {
                 ]),
               ),
             ),
-            const SizedBox(height: 10),
+            SizedBox(height: isPhone ? 6 : 10),
             if (parts.label.isNotEmpty)
               Text(parts.label,
-                  style: bodyStyle(12.5,
+                  style: bodyStyle(isPhone ? 10.5 : 12.5,
                       weight: FontWeight.w800, color: AppColors.primary)),
             const SizedBox(height: 2),
             Text(parts.title,
-                maxLines: 2,
+                maxLines: isPhone ? 1 : 2,
                 overflow: TextOverflow.ellipsis,
-                style: bodyStyle(15, weight: FontWeight.w700, height: 1.2)),
+                style: bodyStyle(isPhone ? 12.5 : 15,
+                    weight: FontWeight.w700, height: 1.2)),
           ]),
         ),
       ),
