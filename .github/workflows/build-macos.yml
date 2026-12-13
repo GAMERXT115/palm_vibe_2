@@ -1,0 +1,25 @@
+name: Build macOS
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Set macOS deployment target to 11.0
+        run: |
+          flutter precache --macos
+          if [ ! -f macos/Podfile ]; then (cd macos && pod init || true); fi
+          if [ -f macos/Podfile ]; then sed -i '' "s/platform :osx, .*/platform :osx, '11.0'/" macos/Podfile; fi
+      - run: flutter build macos --release --dart-define=GOOGLE_DESKTOP_CLIENT_ID=${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }} --dart-define=GOOGLE_DESKTOP_CLIENT_SECRET=${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }} --dart-define=GOOGLE_DESKTOP_CLIENT_ID=${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }} --dart-define=GOOGLE_DESKTOP_CLIENT_SECRET=${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: palm-vibe-macos
+          path: build/macos/Build/Products/Release/*.app

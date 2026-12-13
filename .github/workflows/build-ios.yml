@@ -1,0 +1,30 @@
+name: Build iOS
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Set iOS deployment target to 13.0
+        run: |
+          flutter precache --ios
+          if [ ! -f ios/Podfile ]; then (cd ios && pod init || true); fi
+          if [ -f ios/Podfile ]; then sed -i '' "s/platform :ios, .*/platform :ios, '13.0'/" ios/Podfile; fi
+      - run: flutter build ios --release --no-codesign --dart-define=GOOGLE_DESKTOP_CLIENT_ID=${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }} --dart-define=GOOGLE_DESKTOP_CLIENT_SECRET=${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }} --dart-define=GOOGLE_DESKTOP_CLIENT_ID=${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }} --dart-define=GOOGLE_DESKTOP_CLIENT_SECRET=${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p Payload
+          cp -r build/ios/iphoneos/Runner.app Payload/
+          zip -r PalmVibe-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: palm-vibe-ios-ipa
+          path: PalmVibe-unsigned.ipa

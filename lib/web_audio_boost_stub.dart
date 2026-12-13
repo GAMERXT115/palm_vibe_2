@@ -1,0 +1,1 @@
+void applyWebAudioBoost(int percent) {}
