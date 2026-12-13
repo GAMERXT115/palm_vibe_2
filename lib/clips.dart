@@ -1484,7 +1484,35 @@ class _ClipEditorState extends State<ClipEditor> {
   Widget build(BuildContext context) {
     final len = _end - _start;
     final mq = MediaQuery.of(context);
+    final isLandscapePhone =
+        mq.size.width > mq.size.height && mq.size.height < 520;
     final isPhone = mq.size.width < 780 || mq.size.height < 520;
+    final header = Row(children: [
+      Text('Create a clip', style: displayStyle(isPhone ? 15.5 : 22)),
+      SizedBox(width: isPhone ? 8 : 14),
+      Expanded(
+        child: Text(widget.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: bodyStyle(isPhone ? 11.5 : 14, color: AppColors.textDim)),
+      ),
+      IconButton(
+          visualDensity:
+              isPhone ? VisualDensity.compact : VisualDensity.standard,
+          onPressed: _busy ? null : () => Navigator.pop(context),
+          icon: Icon(Icons.close_rounded, size: isPhone ? 20 : 24)),
+    ]);
+    final timeLabels = Row(children: [
+      Text(_fmt(_start),
+          style: bodyStyle(isPhone ? 11 : 13, color: AppColors.textDim)),
+      const Spacer(),
+      Text('${len.round()}s clip (max ${kClipMax.round()}s)',
+          style: bodyStyle(isPhone ? 11 : 13, weight: FontWeight.w800)),
+      const Spacer(),
+      Text(_fmt(_end),
+          style: bodyStyle(isPhone ? 11 : 13, color: AppColors.textDim)),
+    ]);
+
     return Material(
       color: Colors.transparent,
       child: SafeArea(
@@ -1504,64 +1532,63 @@ class _ClipEditorState extends State<ClipEditor> {
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 1000, maxHeight: 820),
                 child: Padding(
-                  padding: EdgeInsets.all(isPhone ? 8 : 24),
+                  padding: EdgeInsets.all(isPhone ? 6 : 24),
                   child: ClipRRect(
-                    borderRadius: BorderRadius.circular(isPhone ? 20 : 28),
+                    borderRadius: BorderRadius.circular(isPhone ? 18 : 28),
                     child: BackdropFilter(
                       filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
                       child: Container(
-                        padding: EdgeInsets.all(isPhone ? 12 : 22),
+                        padding: EdgeInsets.all(isPhone ? 10 : 22),
                         decoration: BoxDecoration(
                           color: const Color(0xE6101015),
-                          borderRadius: BorderRadius.circular(isPhone ? 20 : 28),
+                          borderRadius: BorderRadius.circular(isPhone ? 18 : 28),
                           border: Border.all(color: Colors.white.withAlpha(60)),
                         ),
-                        child: Column(children: [
-                          Row(children: [
-                            Text('Create a clip',
-                                style: displayStyle(isPhone ? 16.5 : 22)),
-                            SizedBox(width: isPhone ? 8 : 14),
-                            Expanded(
-                              child: Text(widget.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: bodyStyle(isPhone ? 12 : 14,
-                                      color: AppColors.textDim)),
-                            ),
-                            IconButton(
-                                visualDensity: isPhone
-                                    ? VisualDensity.compact
-                                    : VisualDensity.standard,
-                                onPressed: _busy
-                                    ? null
-                                    : () => Navigator.pop(context),
-                                icon: Icon(Icons.close_rounded,
-                                    size: isPhone ? 20 : 24)),
-                          ]),
-                          SizedBox(height: isPhone ? 6 : 12),
-                          Expanded(child: Center(child: _stage())),
-                          SizedBox(height: isPhone ? 6 : 12),
-                          _tools(),
-                          SizedBox(height: isPhone ? 14 : 22),
-                          _trimBar(),
-                          const SizedBox(height: 4),
-                          Row(children: [
-                            Text(_fmt(_start),
-                                style: bodyStyle(isPhone ? 11.5 : 13,
-                                    color: AppColors.textDim)),
-                            const Spacer(),
-                            Text(
-                                '${len.round()}s clip (max ${kClipMax.round()}s)',
-                                style: bodyStyle(isPhone ? 11.5 : 13,
-                                    weight: FontWeight.w800)),
-                            const Spacer(),
-                            Text(_fmt(_end),
-                                style: bodyStyle(isPhone ? 11.5 : 13,
-                                    color: AppColors.textDim)),
-                          ]),
-                          SizedBox(height: isPhone ? 8 : 14),
-                          _actions(),
-                        ]),
+                        child: isLandscapePhone
+                            ? Row(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Expanded(
+                                    flex: 6,
+                                    child: Center(child: _stage()),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    flex: 5,
+                                    child: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        header,
+                                        _tools(),
+                                        Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const SizedBox(height: 14),
+                                            _trimBar(),
+                                            const SizedBox(height: 4),
+                                            timeLabels,
+                                          ],
+                                        ),
+                                        _actions(),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              )
+                            : Column(children: [
+                                header,
+                                SizedBox(height: isPhone ? 6 : 12),
+                                Expanded(child: Center(child: _stage())),
+                                SizedBox(height: isPhone ? 6 : 12),
+                                _tools(),
+                                SizedBox(height: isPhone ? 14 : 22),
+                                _trimBar(),
+                                const SizedBox(height: 4),
+                                timeLabels,
+                                SizedBox(height: isPhone ? 8 : 14),
+                                _actions(),
+                              ]),
                       ),
                     ),
                   ),
