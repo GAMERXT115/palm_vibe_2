@@ -80,8 +80,9 @@ Future<void> showDetailDialog(
       }
 
       final screen = MediaQuery.of(context).size;
-      final targetW = math.min(940.0, screen.width - 48);
-      final targetH = screen.height * 0.94;
+      final isPhone = screen.width < 780;
+      final targetW = math.min(940.0, screen.width - (isPhone ? 28 : 48));
+      final targetH = screen.height * (isPhone ? 0.84 : 0.94);
       final targetRect = Rect.fromCenter(
         center: Offset(screen.width / 2, screen.height / 2),
         width: targetW,
@@ -424,18 +425,21 @@ class _DetailDialogState extends State<DetailDialog> {
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.of(context).size;
-    final width = math.min(940.0, size.width - 48);
+    final isPhone = size.width < 780;
+    final width = math.min(940.0, size.width - (isPhone ? 28 : 48));
 
     return Dialog(
       backgroundColor: AppColors.surface,
-      insetPadding: const EdgeInsets.all(24),
+      insetPadding: isPhone
+          ? const EdgeInsets.symmetric(horizontal: 14, vertical: 20)
+          : const EdgeInsets.all(24),
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(isPhone ? 20 : 24),
       ),
       child: SizedBox(
         width: width,
-        height: size.height * 0.94,
+        height: size.height * (isPhone ? 0.84 : 0.94),
         child: ListenableBuilder(
           listenable: item,
           builder: (context, _) => GestureDetector(
@@ -462,66 +466,71 @@ class _DetailDialogState extends State<DetailDialog> {
                       children: [
                         LayoutBuilder(
                           builder: (context, c) {
-                            final info = _infoColumn();
+                            final compact = c.maxWidth < 720;
+                            final posterW = compact ? 86.0 : 250.0;
+                            final posterH = compact ? 129.0 : 375.0;
+                            final posterWidget = MouseRegion(
+                              cursor: SystemMouseCursors.click,
+                              child: GestureDetector(
+                                onTap: () async {
+                                  if (_posterHidden) return;
+                                  final box = _posterKey.currentContext
+                                      ?.findRenderObject() as RenderBox?;
+                                  if (box == null || !box.hasSize) return;
+                                  final rect =
+                                      box.localToGlobal(Offset.zero) & box.size;
+                                  setState(() => _posterHidden = true);
+                                  await showSceneZoom(
+                                    context,
+                                    urls: [Api.instance.posterUrl(item)],
+                                    initialIndex: 0,
+                                    initialRect: rect,
+                                    aspectRatio: 2 / 3,
+                                    onDismissed: () {
+                                      if (mounted) {
+                                        setState(() => _posterHidden = false);
+                                      }
+                                    },
+                                  );
+                                },
+                                child: Opacity(
+                                  opacity: _posterHidden ? 0.0 : 1.0,
+                                  child: SizedBox(
+                                    key: _posterKey,
+                                    width: posterW,
+                                    height: posterH,
+                                    child: DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(
+                                            compact ? 12 : 16),
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: Colors.black.withAlpha(120),
+                                            blurRadius: compact ? 16 : 28,
+                                            offset: const Offset(0, 10),
+                                          ),
+                                        ],
+                                      ),
+                                      child: PosterArt(
+                                          item: item,
+                                          radius: compact ? 12 : 16),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
 
-                            if (c.maxWidth < 720) return info;
+                            if (compact) {
+                              return _infoColumn(
+                                  compact: true, trailingPoster: posterWidget);
+                            }
 
                             return Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Expanded(child: info),
+                                Expanded(child: _infoColumn()),
                                 const SizedBox(width: 28),
-                                MouseRegion(
-                                  cursor: SystemMouseCursors.click,
-                                  child: GestureDetector(
-                                    onTap: () async {
-                                      if (_posterHidden) return;
-                                      final box = _posterKey.currentContext
-                                          ?.findRenderObject() as RenderBox?;
-                                      if (box == null || !box.hasSize) return;
-                                      final rect =
-                                          box.localToGlobal(Offset.zero) &
-                                              box.size;
-                                      setState(() => _posterHidden = true);
-                                      await showSceneZoom(
-                                        context,
-                                        urls: [Api.instance.posterUrl(item)],
-                                        initialIndex: 0,
-                                        initialRect: rect,
-                                        aspectRatio: 2 / 3,
-                                        onDismissed: () {
-                                          if (mounted) {
-                                            setState(
-                                                () => _posterHidden = false);
-                                          }
-                                        },
-                                      );
-                                    },
-                                    child: Opacity(
-                                      opacity: _posterHidden ? 0.0 : 1.0,
-                                      child: SizedBox(
-                                        key: _posterKey,
-                                        width: 250,
-                                        height: 375,
-                                        child: DecoratedBox(
-                                          decoration: BoxDecoration(
-                                            borderRadius:
-                                                BorderRadius.circular(16),
-                                            boxShadow: [
-                                              BoxShadow(
-                                                color:
-                                                    Colors.black.withAlpha(120),
-                                                blurRadius: 28,
-                                                offset: const Offset(0, 14),
-                                              ),
-                                            ],
-                                          ),
-                                          child: PosterArt(item: item),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
+                                posterWidget,
                               ],
                             );
                           },
@@ -550,10 +559,14 @@ class _DetailDialogState extends State<DetailDialog> {
     final normP = item.path.replaceAll('\\', '/').toLowerCase();
 
     return ListenableBuilder(
-      listenable: Listenable.merge([PackUnlockStore.instance, ProfilePackRegistry.notifier]),
+      listenable: Listenable.merge(
+          [PackUnlockStore.instance, ProfilePackRegistry.notifier]),
       builder: (context, _) {
-        final pack = ProfilePackRegistry.matchTitle(normT, normP, isTv: item.isTv);
-        if (pack == null || pack.unlockRule == null || pack.unlockRewardBuilder == null) {
+        final pack =
+            ProfilePackRegistry.matchTitle(normT, normP, isTv: item.isTv);
+        if (pack == null ||
+            pack.unlockRule == null ||
+            pack.unlockRewardBuilder == null) {
           return const SizedBox.shrink();
         }
         final rule = pack.unlockRule!;
@@ -562,7 +575,8 @@ class _DetailDialogState extends State<DetailDialog> {
         String progressText = rule.detailProgressText;
         if (rule.type == 'trilogy') {
           final done = PackUnlockStore.instance.godfatherCompletedCount(user);
-          progressText = '${rule.detailProgressText} ($done/${rule.targets.length} completed).';
+          progressText =
+              '${rule.detailProgressText} ($done/${rule.targets.length} completed).';
         } else if (rule.type == 'series') {
           final done = PackUnlockStore.instance.cyberpunkCompletedCount(user);
           int tot = PackUnlockStore.instance.cyberpunkTotalCount(user);
@@ -583,12 +597,12 @@ class _DetailDialogState extends State<DetailDialog> {
     );
   }
 
-  Widget _infoColumn() {
-    return Column(
+  Widget _infoColumn({bool compact = false, Widget? trailingPoster}) {
+    final header = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(item.title, style: displayStyle(32, height: 1.1)),
-        const SizedBox(height: 12),
+        Text(item.title, style: displayStyle(compact ? 22 : 32, height: 1.1)),
+        SizedBox(height: compact ? 8 : 12),
         Wrap(
           spacing: 8,
           runSpacing: 8,
@@ -597,21 +611,37 @@ class _DetailDialogState extends State<DetailDialog> {
             if (item.industryLabel.isNotEmpty) Tag(item.industryLabel),
           ],
         ),
-        const SizedBox(height: 20),
+      ],
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (trailingPoster != null)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: header),
+              const SizedBox(width: 12),
+              trailingPoster,
+            ],
+          )
+        else
+          header,
+        SizedBox(height: compact ? 14 : 20),
         _infoRow(),
         if (item.description.isNotEmpty) ...[
-          const SizedBox(height: 20),
+          SizedBox(height: compact ? 14 : 20),
           Text(
             item.description,
             style: bodyStyle(
-              15.5,
+              compact ? 13.5 : 15.5,
               color: AppColors.textDim,
-              height: 1.55,
+              height: compact ? 1.45 : 1.55,
             ),
           ),
         ],
         _unlockBanner(),
-        const SizedBox(height: 24),
+        SizedBox(height: compact ? 16 : 24),
         _actions(),
       ],
     );
@@ -699,19 +729,24 @@ class _DetailDialogState extends State<DetailDialog> {
   }
 
   Widget _stat(String label, String value) {
+    final isPhone = MediaQuery.of(context).size.width < 780;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      padding: isPhone
+          ? const EdgeInsets.symmetric(horizontal: 11, vertical: 8)
+          : const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
         color: AppColors.surfaceHigh,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(isPhone ? 11 : 14),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(label, style: bodyStyle(12, color: AppColors.textDim)),
-          const SizedBox(height: 4),
-          Text(value, style: bodyStyle(15, weight: FontWeight.w800)),
+          Text(label,
+              style: bodyStyle(isPhone ? 10.5 : 12, color: AppColors.textDim)),
+          const SizedBox(height: 3),
+          Text(value,
+              style: bodyStyle(isPhone ? 13 : 15, weight: FontWeight.w800)),
         ],
       ),
     );
@@ -785,9 +820,7 @@ class _DetailDialogState extends State<DetailDialog> {
           style: compactStyle,
           onPressed: () => toggleWatchlist(context, item),
           icon: Icon(
-            saved
-                ? Icons.bookmark_added_rounded
-                : Icons.bookmark_add_outlined,
+            saved ? Icons.bookmark_added_rounded : Icons.bookmark_add_outlined,
             size: 19,
           ),
           label: Text(
@@ -891,18 +924,19 @@ class _DetailDialogState extends State<DetailDialog> {
 
   Widget _scenesSection() {
     final secs = item.runtimeSeconds;
-
+    final isPhone = MediaQuery.of(context).size.width < 780;
+    final sceneW = isPhone ? 142.0 : 184.0;
+    final sceneH = isPhone ? 80.0 : 104.0;
     if (!item.hasVideo || !item.isReleased) {
       return const SizedBox.shrink();
     }
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Scenes', style: displayStyle(20)),
-        const SizedBox(height: 12),
+        Text('Scenes', style: displayStyle(isPhone ? 18 : 20)),
+        const SizedBox(height: 10),
         SizedBox(
-          height: 104,
+          height: sceneH,
           child: secs == null
               ? const Center(child: CircularProgressIndicator())
               : Builder(
@@ -954,6 +988,8 @@ class _DetailDialogState extends State<DetailDialog> {
                             key: _sceneKeys[i],
                             url: urls[i],
                             label: '',
+                            width: sceneW,
+                            height: sceneH,
                             onZoom: (rect) => showSceneZoom(
                               context,
                               urls: urls,
@@ -1099,26 +1135,26 @@ class _DetailDialogState extends State<DetailDialog> {
                     (e) => Downloads.instance.has(item.category, e.path),
                   );
 
-                return IconButton(
-                  tooltip: allQueued
-                      ? 'Season downloaded'
-                      : 'Download season ${season.number}',
-                  onPressed: item.isReleased && !allQueued
-                      ? () {
-                          Downloads.instance.downloadSeason(
-                            item,
-                            season,
-                          );
-                        }
-                      : null,
-                  icon: Icon(
-                    allQueued
-                        ? Icons.download_done_rounded
-                        : Icons.download_rounded,
-                  ),
-                );
-              },
-            ),
+                  return IconButton(
+                    tooltip: allQueued
+                        ? 'Season downloaded'
+                        : 'Download season ${season.number}',
+                    onPressed: item.isReleased && !allQueued
+                        ? () {
+                            Downloads.instance.downloadSeason(
+                              item,
+                              season,
+                            );
+                          }
+                        : null,
+                    icon: Icon(
+                      allQueued
+                          ? Icons.download_done_rounded
+                          : Icons.download_rounded,
+                    ),
+                  );
+                },
+              ),
           ],
         ),
         const SizedBox(height: 14),
@@ -1166,32 +1202,32 @@ class _DetailDialogState extends State<DetailDialog> {
               listenable: Downloads.instance,
               builder: (context, _) {
                 final task = Downloads.instance.taskFor(item.category, e.path);
-              final done = task?.status == DlStatus.done;
-              final busy = task != null &&
-                  (task.status == DlStatus.queued ||
-                      task.status == DlStatus.downloading);
+                final done = task?.status == DlStatus.done;
+                final busy = task != null &&
+                    (task.status == DlStatus.queued ||
+                        task.status == DlStatus.downloading);
 
-              return IconButton(
-                tooltip: done
-                    ? 'Downloaded'
-                    : busy
-                        ? 'Downloading'
-                        : 'Download episode',
-                onPressed: playable && task == null
-                    ? () {
-                        Downloads.instance.downloadEpisode(item, season, e);
-                      }
-                    : null,
-                icon: Icon(
-                  done
-                      ? Icons.download_done_rounded
+                return IconButton(
+                  tooltip: done
+                      ? 'Downloaded'
                       : busy
-                          ? Icons.downloading_rounded
-                          : Icons.download_rounded,
-                ),
-              );
-            },
-          ),
+                          ? 'Downloading'
+                          : 'Download episode',
+                  onPressed: playable && task == null
+                      ? () {
+                          Downloads.instance.downloadEpisode(item, season, e);
+                        }
+                      : null,
+                  icon: Icon(
+                    done
+                        ? Icons.download_done_rounded
+                        : busy
+                            ? Icons.downloading_rounded
+                            : Icons.download_rounded,
+                  ),
+                );
+              },
+            ),
           IconButton(
             tooltip: 'Play episode',
             onPressed: playable ? () => _play(episodePath: e.path) : null,

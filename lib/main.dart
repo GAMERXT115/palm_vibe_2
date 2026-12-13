@@ -1400,8 +1400,12 @@ class _AppFlowState extends State<_AppFlow> {
         !SessionGate.signedOut.value &&
         !SessionGate.switching.value &&
         !Api.instance.connected) {
+      _verifyingUser = accounts.first.username;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _selectAccount(accounts.first);
+        if (mounted) {
+          _verifyingUser = null;
+          _selectAccount(accounts.first);
+        }
       });
     }
   }
@@ -1612,6 +1616,13 @@ class _AppFlowState extends State<_AppFlow> {
           );
         }
 
+        if (!_addingAccount &&
+            !switching &&
+            accounts.length == 1 &&
+            _verifyingUser != null) {
+          return const _LoggingInScreen();
+        }
+
         if (!api.connected || SessionGate.signedOut.value || _addingAccount) {
           if (api.connected && !SessionGate.signedOut.value && _addingAccount) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1636,6 +1647,79 @@ class _AppFlowState extends State<_AppFlow> {
 
         return const Shell();
       },
+    );
+  }
+}
+
+class _LoggingInScreen extends StatelessWidget {
+  const _LoggingInScreen();
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.bg,
+      body: Column(
+        children: [
+          if (PlatformEnv.isDesktop)
+            Container(
+              height: 52,
+              decoration: const BoxDecoration(
+                color: AppColors.bg,
+                border: Border(bottom: BorderSide(color: AppColors.line)),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: DragToMoveArea(
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: 20),
+                        child: Row(
+                          children: [
+                            Image.asset(
+                              AppConfig.logoAsset,
+                              width: 28,
+                              height: 28,
+                              errorBuilder: (_, __, ___) => const Icon(
+                                Icons.play_circle_fill_rounded,
+                                size: 28,
+                                color: AppColors.primary,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Text(AppConfig.appName, style: bodyStyle(12.5)),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const WindowButtons(),
+                ],
+              ),
+            ),
+          Expanded(
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox(
+                    width: 28,
+                    height: 28,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.5,
+                      color: AppColors.primaryLight,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    'Logging in',
+                    style: bodyStyle(15, color: AppColors.textDim),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1872,8 +1956,7 @@ class _ShellState extends State<Shell> {
   bool get _isHomePage =>
       !_searchOpen && (_tab == AppTab.hollywood || _tab == AppTab.bollywood);
 
-  bool get _isWebPhone =>
-      PlatformEnv.isWeb && MediaQuery.of(context).size.width < 780;
+  bool get _isWebPhone => MediaQuery.of(context).size.width < 780;
 
   Widget _titleBar() {
     if (_isWebPhone) {
@@ -2151,10 +2234,11 @@ class _ShellState extends State<Shell> {
                   ),
                 ])
               : PillTabs<AppTab>(
-                  options: const {
+                  options: {
                     AppTab.hollywood: 'Hollywood',
                     AppTab.bollywood: 'Bollywood',
                     AppTab.watchlist: 'Watchlist',
+                    if (!PlatformEnv.isWeb) AppTab.downloads: 'Downloads',
                   },
                   value: _tab,
                   onChanged: _go,

@@ -434,9 +434,8 @@ class _HeroCarouselState extends State<_HeroCarousel> {
     _prefetch(0);
 
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      final isPhone = MediaQuery.of(context).size.width < 780;
-    _controllerFor(isPhone ? 0.90 : 0.75);
-    final n = widget.items.length;
+      _controllerFor(0.75);
+      final n = widget.items.length;
       if (_hovering || !_pages.hasClients || n < 2) return;
       if (DateTime.now().difference(_lastActivity) <
           const Duration(seconds: 9)) {
@@ -490,6 +489,7 @@ class _HeroCarouselState extends State<_HeroCarousel> {
 
   @override
   Widget build(BuildContext context) {
+    _controllerFor(0.75);
     final n = widget.items.length;
 
     if (n == 0) {
@@ -527,7 +527,7 @@ class _HeroCarouselState extends State<_HeroCarousel> {
               ).createShader(bounds),
               blendMode: BlendMode.dstIn,
               child: SizedBox(
-                height: MediaQuery.of(context).size.width < 780 ? 390 : 444,
+                height: (MediaQuery.of(context).size.width * 0.68).clamp(260.0, 444.0),
                 child: NotificationListener<ScrollNotification>(
                   onNotification: (note) {
                     if ((note is ScrollStartNotification &&
@@ -656,9 +656,10 @@ class _HeroSlideState extends State<_HeroSlide> {
     final dist = delta.abs();
     final hv = _hover ? 1.0 : 0.0;
 
-    final isPhone = MediaQuery.of(context).size.width < 780;
-    final shiftX = isPhone ? -delta * 22.0 : -delta * 108.0;
-    final rotY = isPhone ? delta * 0.24 : delta * 0.48;
+    final screenW = MediaQuery.of(context).size.width;
+    final scale = (screenW / 1280.0).clamp(0.32, 1.0);
+    final shiftX = -delta * 108.0 * scale;
+    final rotY = delta * 0.48;
 
     final card = Transform(
       alignment: Alignment.center,
@@ -722,7 +723,7 @@ class _HeroSlideState extends State<_HeroSlide> {
                     ),
                     LayoutBuilder(
                       builder: (context, c) {
-                        final wide = c.maxWidth > 760;
+                        final s = (c.maxWidth / 960.0).clamp(0.42, 1.0);
                         final posterBtn = _PosterButton(
                           item: item,
                           delta: delta,
@@ -741,23 +742,21 @@ class _HeroSlideState extends State<_HeroSlide> {
 
                         return Stack(
                           children: [
-                            if (wide)
-                              Positioned(
-                                right: 54,
-                                top: 32,
-                                bottom: 32,
-                                child: AspectRatio(
-                                  aspectRatio: 2 / 3,
-                                  child: posterBtn,
-                                ),
+                            Positioned(
+                              right: 54 * s,
+                              top: 32 * s,
+                              bottom: 32 * s,
+                              child: AspectRatio(
+                                aspectRatio: 2 / 3,
+                                child: posterBtn,
                               ),
+                            ),
                             Padding(
-                              padding: wide
-                                  ? const EdgeInsets.fromLTRB(52, 36, 52, 36)
-                                  : const EdgeInsets.fromLTRB(18, 18, 18, 16),
+                              padding: EdgeInsets.fromLTRB(
+                                  52 * s, 36 * s, 52 * s, 36 * s),
                               child: ConstrainedBox(
-                                constraints: BoxConstraints(
-                                    maxWidth: wide ? 540 : double.infinity),
+                                constraints:
+                                    BoxConstraints(maxWidth: c.maxWidth * 0.56),
                                 child: Opacity(
                                   opacity: (1 - dist * 1.8)
                                       .clamp(0.0, 1.0)
@@ -767,14 +766,7 @@ class _HeroSlideState extends State<_HeroSlide> {
                                     child: _SlideText(
                                       item: item,
                                       progress: widget.progress,
-                                      compact: !wide,
-                                      trailingPoster: wide
-                                          ? null
-                                          : SizedBox(
-                                              width: 82,
-                                              height: 123,
-                                              child: posterBtn,
-                                            ),
+                                      scale: s,
                                     ),
                                   ),
                                 ),
@@ -965,56 +957,46 @@ class _SlideText extends StatelessWidget {
   const _SlideText({
     required this.item,
     this.progress,
-    this.compact = false,
-    this.trailingPoster,
+    this.scale = 1.0,
   });
 
   final MediaItem item;
   final ProgressEntry? progress;
-  final bool compact;
-  final Widget? trailingPoster;
+  final double scale;
 
   @override
   Widget build(BuildContext context) {
+    final s = scale;
+    final compact = s < 0.72;
     final headerBlock = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Wrap(
-          spacing: 6,
-          runSpacing: 6,
+          spacing: 6 * s,
+          runSpacing: 6 * s,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             if (item.industryLabel.isNotEmpty) Tag(item.industryLabel),
             SubtitleBadge(item: item, expanded: !compact),
           ],
         ),
-        SizedBox(height: compact ? 8 : 14),
+        SizedBox(height: 14 * s),
         Text(
           item.title,
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
-          style: displayStyle(compact ? 23 : 44, height: 1.05),
+          style: displayStyle((44 * s).clamp(18.0, 44.0), height: 1.05),
         ),
-        SizedBox(height: compact ? 6 : 10),
-        MetaLine(item: item, size: compact ? 12.5 : 15),
+        SizedBox(height: 10 * s),
+        MetaLine(item: item, size: (15 * s).clamp(11.0, 15.0)),
       ],
     );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (trailingPoster != null)
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(child: headerBlock),
-              const SizedBox(width: 12),
-              trailingPoster!,
-            ],
-          )
-        else
-          headerBlock,
-        const SizedBox(height: 12),
+        headerBlock,
+        SizedBox(height: 12 * s),
         Expanded(
           child: item.description.isEmpty
               ? const SizedBox.shrink()
@@ -1022,7 +1004,7 @@ class _SlideText extends StatelessWidget {
                   width: double.infinity,
                   decoration: BoxDecoration(
                     color: Colors.black.withAlpha(55),
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(14 * s),
                     border: Border.all(color: Colors.white.withAlpha(36)),
                   ),
                   clipBehavior: Clip.antiAlias,
@@ -1030,15 +1012,17 @@ class _SlideText extends StatelessWidget {
                     physics: const BouncingScrollPhysics(
                       parent: AlwaysScrollableScrollPhysics(),
                     ),
-                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+                    padding: EdgeInsets.fromLTRB(
+                        14 * s, 10 * s, 14 * s, 10 * s),
                     child: Text(
                       item.description,
-                      style: bodyStyle(compact ? 13.0 : 15.0, height: 1.38),
+                      style: bodyStyle((15.0 * s).clamp(11.0, 15.0),
+                          height: 1.38),
                     ),
                   ),
                 ),
         ),
-        const SizedBox(height: 16),
+        SizedBox(height: 14 * s),
         ListenableBuilder(
           listenable:
               Listenable.merge([Watchlist.instance, Downloads.instance]),

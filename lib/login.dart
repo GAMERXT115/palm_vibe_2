@@ -440,9 +440,9 @@ Future<Uint8List> _readPickedBytes(PlatformFile f) => f.readAsBytes();
 
 class _Google {
   static bool get configured =>
-      (PlatformEnv.isWeb || PlatformEnv.isDesktop) &&
-      kGoogleDesktopClientId.isNotEmpty &&
-      kGoogleDesktopClientSecret.isNotEmpty;
+      !PlatformEnv.isDesktop ||
+      (kGoogleDesktopClientId.isNotEmpty &&
+          kGoogleDesktopClientSecret.isNotEmpty);
 
   static String _randomState() {
     final random = math.Random.secure();
@@ -461,7 +461,18 @@ class _Google {
       );
       final idToken = await cred.user?.getIdToken();
       if (idToken == null || idToken.isEmpty) {
-        throw 'Google sign-in did not return an ID token.';
+        throw _AuthError('Google sign-in did not return an ID token.');
+      }
+      return idToken;
+    }
+    if (!PlatformEnv.isDesktop) {
+      final cred = await fb_auth.FirebaseAuth.instance.signInWithProvider(
+        fb_auth.GoogleAuthProvider(),
+      );
+      final oauth = cred.credential as fb_auth.OAuthCredential?;
+      final idToken = oauth?.idToken;
+      if (idToken == null || idToken.isEmpty) {
+        throw _AuthError('Google sign-in did not return an ID token.');
       }
       return idToken;
     }

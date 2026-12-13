@@ -2218,7 +2218,10 @@ class _PlayerScreenState extends State<PlayerScreen>
         message: tip,
         child: GlassCircle(
           size: 44,
-          onTap: onTap,
+          onTap: () {
+            _btnDown = DateTime.now();
+            onTap();
+          },
           child: Icon(i, size: 22, color: color ?? Colors.white),
         ),
       );
@@ -2261,11 +2264,15 @@ class _PlayerScreenState extends State<PlayerScreen>
     const bx = boxW - 22; // centre of the "more" button inside the box
     const by = 22.0;
     final n = items.length;
-    // Top-right bar padding: top=14, right=24, plus 3 buttons (44px) + 3 gaps (10px) = 186px
     final isPhone = MediaQuery.of(context).size.width < 780;
+    final rightOffset = PlatformEnv.isDesktop
+        ? (isPhone ? 174.0 : 186.0)
+        : (isPhone ? 66.0 : 78.0);
     return Positioned(
-      top: isPhone ? MediaQuery.of(context).padding.top + 12 : 14,
-      right: isPhone ? 112 : 186,
+      top: PlatformEnv.isDesktop
+          ? 14
+          : MediaQuery.of(context).padding.top + 12,
+      right: rightOffset,
       child: AnimatedBuilder(
         animation: _fanAnim,
         builder: (context, _) {
@@ -2996,21 +3003,21 @@ class _PlayerScreenState extends State<PlayerScreen>
           const SizedBox(width: 10),
           _topGlass(Icons.content_cut_rounded, 'Clip (C)',
               () => openClipEditor(context)),
-          if (!PlatformEnv.isWeb) ...[
+          if (PlatformEnv.isDesktop) ...[
             const SizedBox(width: 10),
             _topGlass(
                 notch.pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
                 notch.pinned ? 'Pinned (P)' : 'Pin (P)',
                 notch.togglePinned,
                 color: notch.pinned ? _accent : null),
+            const SizedBox(width: 10),
+            _topGlass(
+                _fullscreen
+                    ? Icons.fullscreen_exit_rounded
+                    : Icons.fullscreen_rounded,
+                _fullscreen ? 'Exit fullscreen' : 'Fullscreen',
+                _toggleFullscreen),
           ],
-          const SizedBox(width: 10),
-          _topGlass(
-              _fullscreen
-                  ? Icons.fullscreen_exit_rounded
-                  : Icons.fullscreen_rounded,
-              _fullscreen ? 'Exit fullscreen' : 'Fullscreen',
-              _toggleFullscreen),
         ]),
       ),
     );
