@@ -5,6 +5,7 @@
 list(APPEND FLUTTER_PLUGIN_LIST
   cloud_firestore
   desktop_drop
+  desktop_webview_window
   firebase_auth
   firebase_core
   firebase_database
@@ -13,8 +14,10 @@ list(APPEND FLUTTER_PLUGIN_LIST
   media_kit_video
   pasteboard
   screen_retriever_windows
+  url_launcher_windows
   volume_controller
   window_manager
+  window_to_front
 )
 
 list(APPEND FLUTTER_FFI_PLUGIN_LIST

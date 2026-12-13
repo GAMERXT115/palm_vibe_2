@@ -29,7 +29,7 @@ dependencies:
   country_code_picker: ^3.3.0
   firebase_core: ^4.0.0
   firebase_auth: ^6.0.0
-  google_sign_in: ^6.2.1
+  flutter_web_auth_2: ^4.1.0
   cloud_firestore: ^6.0.0
   firebase_database: ^12.0.0
   pasteboard: ^0.3.0

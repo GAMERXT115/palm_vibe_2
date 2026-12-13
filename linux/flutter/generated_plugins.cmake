@@ -4,12 +4,15 @@
 
 list(APPEND FLUTTER_PLUGIN_LIST
   desktop_drop
+  desktop_webview_window
   local_notifier
   media_kit_video
   pasteboard
   screen_retriever_linux
+  url_launcher_linux
   volume_controller
   window_manager
+  window_to_front
 )
 
 list(APPEND FLUTTER_FFI_PLUGIN_LIST

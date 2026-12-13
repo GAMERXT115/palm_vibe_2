@@ -1,6 +1,6 @@
 import 'platform_env.dart';
 import 'package:firebase_auth/firebase_auth.dart' as fb_auth;
-import 'package:google_sign_in/google_sign_in.dart';
+import 'package:flutter_web_auth_2/flutter_web_auth_2.dart';
 
 import 'firebase_options.dart';
 import 'dart:async';
@@ -471,18 +471,50 @@ class _Google {
       return idToken;
     }
     if (!PlatformEnv.isDesktop) {
-      final account = await GoogleSignIn(
-        clientId:
-            PlatformEnv.isIOS ? DefaultFirebaseOptions.ios.iosClientId : null,
-        scopes: const ['email', 'profile'],
-      ).signIn();
-      if (account == null) {
+      const scheme =
+          'com.googleusercontent.apps.384915080709-i7cfop74ipg56lrpi92o64ne0u7bp6n3';
+      final clientId = scheme.split('.').reversed.join('.');
+      const redirectUri = '$scheme:/oauth2redirect';
+      final authHost = ['com', 'google', 'accounts'].reversed.join('.');
+      final tokenHost = ['com', 'googleapis', 'oauth2'].reversed.join('.');
+      final verifier = List.generate(
+        64,
+        (i) =>
+            'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~'[
+                (DateTime.now().microsecondsSinceEpoch + i * 31) % 66],
+      ).join();
+      final authUri = Uri.https(authHost, '/o/oauth2/v2/auth', {
+        'client_id': clientId,
+        'redirect_uri': redirectUri,
+        'response_type': 'code',
+        'scope': 'openid email profile',
+        'code_challenge': verifier,
+        'code_challenge_method': 'plain',
+        'prompt': 'select_account',
+      });
+      final callbackUrl = await FlutterWebAuth2.authenticate(
+        url: authUri.toString(),
+        callbackUrlScheme: scheme,
+      );
+      final code = Uri.parse(callbackUrl).queryParameters['code'];
+      if (code == null || code.isEmpty) {
         throw _AuthError('Google sign-in was cancelled.');
       }
-      final auth = await account.authentication;
-      final idToken = auth.idToken;
+      final res = await http.post(
+        Uri.https(tokenHost, '/token'),
+        body: {
+          'client_id': clientId,
+          'code': code,
+          'code_verifier': verifier,
+          'grant_type': 'authorization_code',
+          'redirect_uri': redirectUri,
+        },
+      );
+      final body = jsonDecode(res.body) as Map<String, dynamic>;
+      final idToken = body['id_token'] as String?;
       if (idToken == null || idToken.isEmpty) {
-        throw _AuthError('Google sign-in did not return an ID token.');
+        throw _AuthError(
+            body['error_description']?.toString() ?? 'Google sign-in failed.');
       }
       return idToken;
     }
