@@ -10,7 +10,8 @@ import 'dart:ui' as ui show Image, ImageFilter;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'smtc_stub.dart' if (dart.library.ffi) 'package:smtc_windows/smtc_windows.dart';
+import 'smtc_stub.dart'
+    if (dart.library.ffi) 'package:smtc_windows/smtc_windows.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:screen_retriever/screen_retriever.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -40,10 +41,13 @@ Rect miniPlayerCardRect(BuildContext context) {
     return _MiniLayerState.lastCardRect!;
   }
   final area = MediaQuery.of(context).size;
-  const safe = EdgeInsets.fromLTRB(20, 112, 20, 24);
+  final isPhone = area.width < 780;
+  final safe = isPhone
+      ? const EdgeInsets.fromLTRB(12, 88, 12, 16)
+      : const EdgeInsets.fromLTRB(20, 112, 20, 24);
   final subs = PlayerHub.instance.subIndex >= 0;
-  const w = _MiniCard.width;
-  final h = _MiniCard.heightFor(subs);
+  final w = _MiniCard.widthFor(area.width);
+  final h = _MiniCard.heightFor(subs, screenW: area.width);
   final minX = safe.left;
   final maxX = math.max(minX, area.width - safe.right - w);
   final minY = safe.top;
@@ -75,14 +79,15 @@ Rect miniPlayerVideoRect(BuildContext context) {
     return _MiniLayerState.lastVideoRect!;
   }
   final card = miniPlayerCardRect(context);
+  final w = card.width;
   const pad = _MiniCard._pad;
   const headerH = _MiniCard._headerH;
   const gap = _MiniCard._gap;
   return Rect.fromLTWH(
     card.left + pad + 1,
     card.top + pad + headerH + gap,
-    _MiniCard.width - 2 - pad * 2,
-    _MiniCard.videoHeight,
+    w - 2 - pad * 2,
+    _MiniCard.videoHeightFor(w),
   );
 }
 
@@ -522,8 +527,9 @@ class _MiniLayerState extends State<_MiniLayer>
     super.dispose();
   }
 
-  double get _w => _MiniCard.width;
-  double get _h => _MiniCard.heightFor(PlayerHub.instance.subIndex >= 0);
+  double get _w => _MiniCard.widthFor(_area.width > 0 ? _area.width : 1280);
+  double get _h => _MiniCard.heightFor(PlayerHub.instance.subIndex >= 0,
+      screenW: _area.width > 0 ? _area.width : 1280);
   double get _dismissDistance => _h * _dismissFactor;
   double get _minX => widget.safeArea.left;
   double get _maxX => math.max(_minX, _area.width - widget.safeArea.right - _w);
@@ -642,8 +648,8 @@ class _MiniLayerState extends State<_MiniLayer>
           lastVideoRect = Rect.fromLTWH(
             pos.dx + _MiniCard._pad + 1,
             pos.dy + _MiniCard._pad + _MiniCard._headerH + _MiniCard._gap,
-            _MiniCard.width - 2 - _MiniCard._pad * 2,
-            _MiniCard.videoHeight,
+            _w - 2 - _MiniCard._pad * 2,
+            _MiniCard.videoHeightFor(_w),
           );
           final opacity = _opacityFor(pos);
           final release = !_dismissing && _dragPos != null && _pull(pos) >= 1;
@@ -733,6 +739,7 @@ class _MiniCard extends StatelessWidget {
   });
 
   static const double width = 340;
+  static double widthFor(double screenW) => screenW < 780 ? 226.0 : width;
   static const double _radius = 20;
   static const double _pad = 8;
   static const double _headerH = 28;
@@ -740,19 +747,21 @@ class _MiniCard extends StatelessWidget {
   static const double _titleH = 40;
   static const double _seekH = 22;
   static const double _controlsH = 42;
-  static const double videoHeight = (width - 2 - _pad * 2) * 9 / 16;
-  static double heightFor(bool subs) =>
-      2 +
-      _pad * 2 +
-      _headerH +
-      _gap +
-      videoHeight +
-      _gap +
-      (subs ? SubtitleTriple.height + 6 : 0) +
-      _titleH +
-      _seekH +
-      12 +
-      _controlsH;
+  static double videoHeightFor(double w) => (w - 2 - _pad * 2) * 9 / 16;
+  static double heightFor(bool subs, {double screenW = 1280}) {
+    final w = widthFor(screenW);
+    return 2 +
+        _pad * 2 +
+        _headerH +
+        _gap +
+        videoHeightFor(w) +
+        _gap +
+        (subs ? SubtitleTriple.height + 6 : 0) +
+        _titleH +
+        _seekH +
+        12 +
+        _controlsH;
+  }
 
   final bool dragging;
   final GestureDragStartCallback onPanStart;
@@ -768,6 +777,7 @@ class _MiniCard extends StatelessWidget {
       builder: (context, _) {
         if (!hub.hasMedia) return const SizedBox.shrink();
         final subsOn = hub.subIndex >= 0;
+        final cardW = widthFor(MediaQuery.of(context).size.width);
         return MouseRegion(
           cursor:
               dragging ? SystemMouseCursors.grabbing : SystemMouseCursors.basic,
@@ -796,7 +806,7 @@ class _MiniCard extends StatelessWidget {
                   child: BackdropFilter(
                     filter: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
                     child: Container(
-                      width: width,
+                      width: cardW,
                       padding: const EdgeInsets.all(_pad),
                       decoration: BoxDecoration(
                         // more see-through than before; the blur keeps the text readable
@@ -930,9 +940,10 @@ class _MiniCard extends StatelessWidget {
             child:
                 Icon(Icons.volume_off_rounded, size: 15, color: Colors.white60),
           ),
-        if (!PlatformEnv.isWeb) ...[
+        if (PlatformEnv.isDesktop) ...[
           _MiniBtn(
-            icon: notch.pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+            icon:
+                notch.pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
             active: notch.pinned,
             onTap: notch.togglePinned,
           ),
@@ -952,8 +963,8 @@ class _MiniCard extends StatelessWidget {
       radius: 13,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(13),
-        child: SizedBox(
-          height: videoHeight,
+        child: AspectRatio(
+          aspectRatio: 16 / 9,
           child: RectReporter(
             child: Stack(fit: StackFit.expand, children: [
               const ColoredBox(color: Colors.black),

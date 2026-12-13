@@ -527,7 +527,7 @@ class _HeroCarouselState extends State<_HeroCarousel> {
               ).createShader(bounds),
               blendMode: BlendMode.dstIn,
               child: SizedBox(
-                height: (MediaQuery.of(context).size.width * 0.68).clamp(260.0, 444.0),
+                height: (MediaQuery.of(context).size.width * 0.38).clamp(168.0, 444.0),
                 child: NotificationListener<ScrollNotification>(
                   onNotification: (note) {
                     if ((note is ScrollStartNotification &&
@@ -1035,82 +1035,86 @@ class _SlideText extends StatelessWidget {
                 (task.status == DlStatus.queued ||
                     task.status == DlStatus.downloading);
 
-            return Wrap(
-              spacing: 12,
-              runSpacing: 10,
-              children: [
-                if (progress != null) ...[
-                  MouseRegion(
-                    cursor: SystemMouseCursors.click,
-                    child: FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        enabledMouseCursor: SystemMouseCursors.click,
-                      ),
+            final btnPad = EdgeInsets.symmetric(
+              horizontal: (16 * s).clamp(7.0, 16.0),
+              vertical: (10 * s).clamp(4.0, 10.0),
+            );
+            final btnText = bodyStyle((13.5 * s).clamp(9.0, 13.5),
+                weight: FontWeight.w800);
+            final iconSz = (18 * s).clamp(12.0, 18.0);
+            final filledSt = FilledButton.styleFrom(
+              enabledMouseCursor: SystemMouseCursors.click,
+              padding: btnPad,
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              textStyle: btnText,
+            );
+            final outlinedSt = OutlinedButton.styleFrom(
+              enabledMouseCursor: SystemMouseCursors.click,
+              padding: btnPad,
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              textStyle: btnText,
+            );
+
+            return FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (progress != null) ...[
+                    FilledButton.icon(
+                      style: filledSt,
                       onPressed: () => openPlayer(
                         context,
                         item,
                         episodePath: item.isTv ? progress!.filePath : null,
                         startSeconds: progress!.position,
                       ),
-                      icon: const Icon(Icons.play_arrow_rounded),
-                      label: const Text('Continue watching'),
+                      icon: Icon(Icons.play_arrow_rounded, size: iconSz),
+                      label: Text(compact ? 'Continue' : 'Continue watching'),
                     ),
-                  ),
-                  MouseRegion(
-                    cursor: SystemMouseCursors.click,
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        enabledMouseCursor: SystemMouseCursors.click,
-                      ),
+                    SizedBox(width: 10 * s),
+                    OutlinedButton.icon(
+                      style: outlinedSt,
                       onPressed: () => openPlayer(
                         context,
                         item,
                         startSeconds: 0.001,
                       ),
-                      icon: const Icon(Icons.replay_rounded),
+                      icon: Icon(Icons.replay_rounded, size: iconSz),
                       label: const Text('Play'),
                     ),
-                  ),
-                ] else
-                  MouseRegion(
-                    cursor: SystemMouseCursors.click,
-                    child: FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        enabledMouseCursor: SystemMouseCursors.click,
-                      ),
+                  ] else
+                    FilledButton.icon(
+                      style: filledSt,
                       onPressed: () => openPlayer(context, item),
-                      icon: const Icon(Icons.play_arrow_rounded),
+                      icon: Icon(Icons.play_arrow_rounded, size: iconSz),
                       label: const Text('Play'),
                     ),
-                  ),
-                MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      enabledMouseCursor: SystemMouseCursors.click,
-                    ),
+                  SizedBox(width: 10 * s),
+                  OutlinedButton.icon(
+                    style: outlinedSt,
                     onPressed: () => toggleWatchlist(context, item),
                     icon: Icon(
                       saved
                           ? Icons.bookmark_added_rounded
                           : Icons.bookmark_add_outlined,
+                      size: iconSz,
                     ),
-                    label: Text(saved ? 'In your watchlist' : 'Watchlist'),
+                    label: Text(
+                      saved
+                          ? (compact ? 'Watchlisted' : 'In your watchlist')
+                          : 'Watchlist',
+                    ),
                   ),
-                ),
-                if (!item.isTv && !PlatformEnv.isWeb)
-                  MouseRegion(
-                    cursor: (playable && !done && !busy)
-                        ? SystemMouseCursors.click
-                        : SystemMouseCursors.basic,
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        enabledMouseCursor: SystemMouseCursors.click,
-                      ),
+                  if (!item.isTv && !PlatformEnv.isWeb) ...[
+                    SizedBox(width: 10 * s),
+                    OutlinedButton.icon(
+                      style: outlinedSt,
                       onPressed: playable && !done && !busy
-                          ? () {
-                              Downloads.instance.downloadMovie(item);
-                            }
+                          ? () => Downloads.instance.downloadMovie(item)
                           : null,
                       icon: Icon(
                         done
@@ -1118,6 +1122,7 @@ class _SlideText extends StatelessWidget {
                             : busy
                                 ? Icons.downloading_rounded
                                 : Icons.download_rounded,
+                        size: iconSz,
                       ),
                       label: Text(
                         done
@@ -1127,8 +1132,9 @@ class _SlideText extends StatelessWidget {
                                 : 'Download',
                       ),
                     ),
-                  ),
-              ],
+                  ],
+                ],
+              ),
             );
           },
         ),

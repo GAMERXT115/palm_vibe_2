@@ -1483,68 +1483,87 @@ class _ClipEditorState extends State<ClipEditor> {
   @override
   Widget build(BuildContext context) {
     final len = _end - _start;
+    final mq = MediaQuery.of(context);
+    final isPhone = mq.size.width < 780 || mq.size.height < 520;
     return Material(
       color: Colors.transparent,
-      child: DropTarget(
-        onDragEntered: (_) => setState(() => _dropping = true),
-        onDragExited: (_) => setState(() => _dropping = false),
-        onDragDone: (d) {
-          setState(() => _dropping = false);
-          for (final f in d.files) {
-            _addImageFile(f.path);
-          }
-        },
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 1000, maxHeight: 820),
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(28),
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-                  child: Container(
-                    padding: const EdgeInsets.all(22),
-                    decoration: BoxDecoration(
-                      color: const Color(0xE6101015),
-                      borderRadius: BorderRadius.circular(28),
-                      border: Border.all(color: Colors.white.withAlpha(60)),
-                    ),
-                    child: Column(children: [
-                      Row(children: [
-                        Text('Create a clip', style: displayStyle(22)),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Text(widget.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: bodyStyle(14, color: AppColors.textDim)),
+      child: SafeArea(
+        child: AnimatedPadding(
+          duration: const Duration(milliseconds: 160),
+          padding: EdgeInsets.only(bottom: mq.viewInsets.bottom),
+          child: DropTarget(
+            onDragEntered: (_) => setState(() => _dropping = true),
+            onDragExited: (_) => setState(() => _dropping = false),
+            onDragDone: (d) {
+              setState(() => _dropping = false);
+              for (final f in d.files) {
+                _addImageFile(f.path);
+              }
+            },
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1000, maxHeight: 820),
+                child: Padding(
+                  padding: EdgeInsets.all(isPhone ? 8 : 24),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(isPhone ? 20 : 28),
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+                      child: Container(
+                        padding: EdgeInsets.all(isPhone ? 12 : 22),
+                        decoration: BoxDecoration(
+                          color: const Color(0xE6101015),
+                          borderRadius: BorderRadius.circular(isPhone ? 20 : 28),
+                          border: Border.all(color: Colors.white.withAlpha(60)),
                         ),
-                        IconButton(
-                            onPressed:
-                                _busy ? null : () => Navigator.pop(context),
-                            icon: const Icon(Icons.close_rounded)),
-                      ]),
-                      const SizedBox(height: 12),
-                      Expanded(child: Center(child: _stage())),
-                      const SizedBox(height: 12),
-                      _tools(),
-                      const SizedBox(height: 22),
-                      _trimBar(),
-                      const SizedBox(height: 6),
-                      Row(children: [
-                        Text(_fmt(_start),
-                            style: bodyStyle(13, color: AppColors.textDim)),
-                        const Spacer(),
-                        Text('${len.round()}s clip (max ${kClipMax.round()}s)',
-                            style: bodyStyle(13, weight: FontWeight.w800)),
-                        const Spacer(),
-                        Text(_fmt(_end),
-                            style: bodyStyle(13, color: AppColors.textDim)),
-                      ]),
-                      const SizedBox(height: 14),
-                      _actions(),
-                    ]),
+                        child: Column(children: [
+                          Row(children: [
+                            Text('Create a clip',
+                                style: displayStyle(isPhone ? 16.5 : 22)),
+                            SizedBox(width: isPhone ? 8 : 14),
+                            Expanded(
+                              child: Text(widget.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: bodyStyle(isPhone ? 12 : 14,
+                                      color: AppColors.textDim)),
+                            ),
+                            IconButton(
+                                visualDensity: isPhone
+                                    ? VisualDensity.compact
+                                    : VisualDensity.standard,
+                                onPressed: _busy
+                                    ? null
+                                    : () => Navigator.pop(context),
+                                icon: Icon(Icons.close_rounded,
+                                    size: isPhone ? 20 : 24)),
+                          ]),
+                          SizedBox(height: isPhone ? 6 : 12),
+                          Expanded(child: Center(child: _stage())),
+                          SizedBox(height: isPhone ? 6 : 12),
+                          _tools(),
+                          SizedBox(height: isPhone ? 14 : 22),
+                          _trimBar(),
+                          const SizedBox(height: 4),
+                          Row(children: [
+                            Text(_fmt(_start),
+                                style: bodyStyle(isPhone ? 11.5 : 13,
+                                    color: AppColors.textDim)),
+                            const Spacer(),
+                            Text(
+                                '${len.round()}s clip (max ${kClipMax.round()}s)',
+                                style: bodyStyle(isPhone ? 11.5 : 13,
+                                    weight: FontWeight.w800)),
+                            const Spacer(),
+                            Text(_fmt(_end),
+                                style: bodyStyle(isPhone ? 11.5 : 13,
+                                    color: AppColors.textDim)),
+                          ]),
+                          SizedBox(height: isPhone ? 8 : 14),
+                          _actions(),
+                        ]),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -1605,10 +1624,17 @@ class _ClipEditorState extends State<ClipEditor> {
 
   Widget _tools() {
     final s = _sel;
+    final isPhone = MediaQuery.of(context).size.width < 780;
     final deg = s == null
         ? 0
         : ((s.rotation * 180 / math.pi + 180) % 360 - 180).round();
-    return Row(children: [
+    return SizedBox(
+      height: isPhone ? 38 : 44,
+      child: Row(children: [
+        Expanded(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(children: [
       IconButton(
           tooltip: 'Add text',
           onPressed: _addText,
@@ -1658,28 +1684,38 @@ class _ClipEditorState extends State<ClipEditor> {
             icon: const Icon(Icons.delete_outline_rounded,
                 color: Colors.redAccent)),
       ],
-      const Spacer(),
-      IconButton(
-          tooltip: _playing ? 'Pause' : 'Play',
-          onPressed: _p.playOrPause,
-          icon:
-              Icon(_playing ? Icons.pause_rounded : Icons.play_arrow_rounded)),
-      IconButton(
-          tooltip: _muted ? 'Unmute' : 'Mute',
-          onPressed: () {
-            setState(() => _muted = !_muted);
-            _p.setVolume(_muted ? 0 : 100);
-          },
-          icon: Icon(
-              _muted ? Icons.volume_off_rounded : Icons.volume_up_rounded)),
-    ]);
+            ]),
+          ),
+        ),
+        IconButton(
+            visualDensity:
+                isPhone ? VisualDensity.compact : VisualDensity.standard,
+            tooltip: _playing ? 'Pause' : 'Play',
+            onPressed: _p.playOrPause,
+            icon: Icon(
+                _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                size: isPhone ? 20 : 24)),
+        IconButton(
+            visualDensity:
+                isPhone ? VisualDensity.compact : VisualDensity.standard,
+            tooltip: _muted ? 'Unmute' : 'Mute',
+            onPressed: () {
+              setState(() => _muted = !_muted);
+              _p.setVolume(_muted ? 0 : 100);
+            },
+            icon: Icon(
+                _muted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+                size: isPhone ? 20 : 24)),
+      ]),
+    );
   }
 
   /// The bar covers the last 2 minutes. Drag either line to move that end, or
   /// drag the middle to slide the whole clip along (same length).
   Widget _trimBar() {
+    final isPhone = MediaQuery.of(context).size.width < 780;
     return SizedBox(
-      height: 50,
+      height: isPhone ? 38 : 50,
       child: LayoutBuilder(builder: (context, c) {
         // Side room, so a line sitting at either end of the bar is still fully
         // inside this widget (a half that hangs outside cannot be grabbed).
@@ -1807,42 +1843,49 @@ class _ClipEditorState extends State<ClipEditor> {
   /// One text box, two one-click buttons: the text is the message when it goes to
   /// a friend and the caption when it goes to your story.
   Widget _actions() {
+    final isPhone = MediaQuery.of(context).size.width < 780;
+    final btnSz = isPhone ? 40.0 : 48.0;
     return Row(children: [
       Expanded(
         child: TextField(
           controller: _caption,
           maxLength: 140,
-          decoration: const InputDecoration(
-            hintText: 'Add a caption or message (optional)',
+          style: bodyStyle(isPhone ? 13 : 14),
+          decoration: InputDecoration(
+            isDense: isPhone,
+            hintText: isPhone
+                ? 'Caption or message...'
+                : 'Add a caption or message (optional)',
             counterText: '',
-            prefixIcon: Icon(Icons.chat_bubble_outline_rounded),
+            prefixIcon: Icon(Icons.chat_bubble_outline_rounded,
+                size: isPhone ? 18 : 22),
           ),
         ),
       ),
-      const SizedBox(width: 14),
+      SizedBox(width: isPhone ? 8 : 14),
       if (_busy)
         const SizedBox(
-            width: 28,
-            height: 28,
+            width: 26,
+            height: 26,
             child: CircularProgressIndicator(strokeWidth: 3, color: _accent))
       else ...[
         IconButton(
           tooltip: 'Send to a friend',
           onPressed: _send,
-          iconSize: 24,
+          iconSize: isPhone ? 20 : 24,
           style: IconButton.styleFrom(
-            minimumSize: const Size(48, 48),
+            minimumSize: Size(btnSz, btnSz),
             backgroundColor: Colors.white12,
             foregroundColor: Colors.white,
           ),
           icon: const Icon(Icons.send_rounded),
         ),
-        const SizedBox(width: 8),
+        SizedBox(width: isPhone ? 6 : 8),
         IconButton.filled(
           tooltip: 'Add to story',
           onPressed: _post,
-          iconSize: 26,
-          style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+          iconSize: isPhone ? 22 : 26,
+          style: IconButton.styleFrom(minimumSize: Size(btnSz, btnSz)),
           icon: const Icon(Icons.add_circle_outline_rounded),
         ),
       ],

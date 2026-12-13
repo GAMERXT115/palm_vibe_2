@@ -1,5 +1,6 @@
 import 'platform_env.dart';
 import 'package:firebase_auth/firebase_auth.dart' as fb_auth;
+import 'package:google_sign_in/google_sign_in.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'io_compat.dart' as io;
@@ -466,11 +467,14 @@ class _Google {
       return idToken;
     }
     if (!PlatformEnv.isDesktop) {
-      final cred = await fb_auth.FirebaseAuth.instance.signInWithProvider(
-        fb_auth.GoogleAuthProvider(),
-      );
-      final oauth = cred.credential as fb_auth.OAuthCredential?;
-      final idToken = oauth?.idToken;
+      final account = await GoogleSignIn(
+        scopes: const ['email', 'profile'],
+      ).signIn();
+      if (account == null) {
+        throw _AuthError('Google sign-in was cancelled.');
+      }
+      final auth = await account.authentication;
+      final idToken = auth.idToken;
       if (idToken == null || idToken.isEmpty) {
         throw _AuthError('Google sign-in did not return an ID token.');
       }

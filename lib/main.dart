@@ -859,7 +859,7 @@ class _QbtTempScreenState extends State<QbtTempScreen> {
                         isDense: true,
                         filled: true,
                         fillColor: AppColors.surface,
-                        hintText: 'Search torrents or category...  (Ctrl+F)',
+                        hintText: PlatformEnv.isDesktop ? 'Search torrents or category...  (Ctrl+F)' : 'Search torrents or category...',
                         hintStyle: bodyStyle(13.5, color: AppColors.textDim),
                         prefixIcon: const Icon(Icons.search_rounded, size: 20),
                         suffixIcon: _searchQuery.isEmpty
@@ -2174,7 +2174,7 @@ class _ShellState extends State<Shell> {
                   isDense: true,
                   filled: true,
                   fillColor: AppColors.surface,
-                  hintText: 'Search movies and TV shows  (Ctrl+F)',
+                  hintText: PlatformEnv.isDesktop ? 'Search movies and TV shows  (Ctrl+F)' : 'Search movies and TV shows',
                   hintStyle: bodyStyle(13.5, color: AppColors.textDim),
                   prefixIcon: const Icon(Icons.search_rounded, size: 20),
                   suffixIcon: (_search.text.isEmpty && !_searchOpen)
@@ -2208,8 +2208,9 @@ class _ShellState extends State<Shell> {
     if (_isWebPhone) {
       return Padding(
         padding: const EdgeInsets.fromLTRB(14, 10, 14, 2),
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
           child: _searchOpen
               ? Row(children: [
                   PillTabs<_SearchTypeFilter>(

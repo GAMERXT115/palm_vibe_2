@@ -169,6 +169,7 @@ class PlayerHub extends ChangeNotifier {
   final ValueNotifier<double?> nextProgress = ValueNotifier(null);
   final ValueNotifier<HudMsg?> hud = ValueNotifier(null);
   final ValueNotifier<SeekNote?> seekNote = ValueNotifier(null);
+  final ValueNotifier<bool> controlsVisible = ValueNotifier(true);
 
   List<SubCue> _cues = [];
   bool _nativeReady = false;
@@ -2144,16 +2145,22 @@ class _PlayerScreenState extends State<PlayerScreen>
   // ------------------------------------------------------------- controls UI
 
   /// The UI hides itself a few seconds after the last mouse move or key press.
+  void _setControlsVisible(bool v) {
+    if (_controlsVisible == v) return;
+    setState(() => _controlsVisible = v);
+    hub.controlsVisible.value = v;
+  }
+
   void _poke() {
     _hideTimer?.cancel();
-    if (!_controlsVisible) setState(() => _controlsVisible = true);
+    _setControlsVisible(true);
     _hideTimer = Timer(const Duration(milliseconds: 3500), () {
       if (mounted &&
           !_seeking &&
           !_drawerDragging &&
           !_fanOpen &&
           _drawer.value < 0.05) {
-        setState(() => _controlsVisible = false);
+        _setControlsVisible(false);
       }
     });
   }
@@ -2165,7 +2172,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
     if (_controlsVisible) {
       _hideTimer?.cancel();
-      setState(() => _controlsVisible = false);
+      _setControlsVisible(false);
     } else {
       _poke();
     }
@@ -3778,19 +3785,26 @@ class _CommentBubbleLayerState extends State<CommentBubbleLayer>
     }
     return Positioned.fill(
       child: IgnorePointer(
-        child: LayoutBuilder(
-          builder: (context, box) {
-            final isPhone = box.maxWidth < 780;
-            return Align(
-              alignment:
-                  isPhone ? Alignment.bottomCenter : Alignment.bottomRight,
-              // how high above the bottom the bubble settles
-              child: Padding(
-                padding: EdgeInsets.only(
-                  left: isPhone ? 16 : 0,
-                  right: isPhone ? 16 : 40,
-                  bottom: isPhone ? box.maxHeight * 0.22 : box.maxHeight * 0.26,
-                ),
+        child: ValueListenableBuilder<bool>(
+          valueListenable: widget.hub.controlsVisible,
+          builder: (context, uiUp, _) => LayoutBuilder(
+            builder: (context, box) {
+              final isPhone = box.maxWidth < 780;
+              final baseBottom = isPhone
+                  ? (uiUp ? box.maxHeight * 0.30 + 52 : box.maxHeight * 0.14)
+                  : (uiUp ? box.maxHeight * 0.26 + 56 : box.maxHeight * 0.12);
+              return Align(
+                alignment:
+                    isPhone ? Alignment.bottomCenter : Alignment.bottomRight,
+                // how high above the bottom the bubble settles
+                child: AnimatedPadding(
+                  duration: const Duration(milliseconds: 240),
+                  curve: Curves.easeOutCubic,
+                  padding: EdgeInsets.only(
+                    left: isPhone ? 16 : 0,
+                    right: isPhone ? 16 : 40,
+                    bottom: baseBottom,
+                  ),
                 child: AnimatedBuilder(
                   animation: Listenable.merge([_in, _out]),
                   builder: (context, _) {
@@ -3818,7 +3832,8 @@ class _CommentBubbleLayerState extends State<CommentBubbleLayer>
                 ),
               ),
             );
-          },
+            },
+          ),
         ),
       ),
     );

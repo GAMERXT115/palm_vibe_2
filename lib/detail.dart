@@ -1046,14 +1046,15 @@ class _DetailDialogState extends State<DetailDialog> {
     }
 
     final season = _seasons[math.min(_seasonIdx, _seasons.length - 1)];
+    final isPhone = MediaQuery.of(context).size.width < 780;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
-            Text('Episodes', style: displayStyle(22)),
-            const SizedBox(width: 20),
+            Text('Episodes', style: displayStyle(isPhone ? 18 : 22)),
+            SizedBox(width: isPhone ? 10 : 20),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 14),
               decoration: BoxDecoration(
@@ -1165,10 +1166,11 @@ class _DetailDialogState extends State<DetailDialog> {
 
   Widget _episodeTile(Season season, Episode e) {
     final playable = item.hasVideo && item.isReleased;
+    final isPhone = MediaQuery.of(context).size.width < 780;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(10),
+      padding: EdgeInsets.all(isPhone ? 8 : 10),
       decoration: BoxDecoration(
         color: AppColors.surfaceHigh,
         borderRadius: BorderRadius.circular(14),
@@ -1183,18 +1185,18 @@ class _DetailDialogState extends State<DetailDialog> {
               width: 480,
             ),
             label: '',
-            width: 132,
-            height: 74,
+            width: isPhone ? 92 : 132,
+            height: isPhone ? 52 : 74,
             zoomable: false,
             progress: _episodeProgress[e.path],
             onTap: playable ? () => _play(episodePath: e.path) : null,
           ),
-          const SizedBox(width: 16),
+          SizedBox(width: isPhone ? 10 : 16),
           Expanded(
             child: EpisodeTitle(
               e.name,
-              style: bodyStyle(15, weight: FontWeight.w800),
-              maxLines: 1,
+              style: bodyStyle(isPhone ? 13 : 15, weight: FontWeight.w800),
+              maxLines: isPhone ? 2 : 1,
             ),
           ),
           if (!kIsWeb)
@@ -1208,6 +1210,8 @@ class _DetailDialogState extends State<DetailDialog> {
                         task.status == DlStatus.downloading);
 
                 return IconButton(
+                  visualDensity:
+                      isPhone ? VisualDensity.compact : VisualDensity.standard,
                   tooltip: done
                       ? 'Downloaded'
                       : busy
@@ -1224,14 +1228,18 @@ class _DetailDialogState extends State<DetailDialog> {
                         : busy
                             ? Icons.downloading_rounded
                             : Icons.download_rounded,
+                    size: isPhone ? 20 : 24,
                   ),
                 );
               },
             ),
           IconButton(
+            visualDensity:
+                isPhone ? VisualDensity.compact : VisualDensity.standard,
             tooltip: 'Play episode',
             onPressed: playable ? () => _play(episodePath: e.path) : null,
-            icon: const Icon(Icons.play_circle_outline_rounded),
+            icon: Icon(Icons.play_circle_outline_rounded,
+                size: isPhone ? 22 : 24),
           ),
         ],
       ),
