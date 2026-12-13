@@ -3603,6 +3603,7 @@ class _ChatPageState extends State<_ChatPage> {
                 child: TextField(
                   controller: _searchCtl,
                   focusNode: _searchFocus,
+                  onTapOutside: (_) => _searchFocus.unfocus(),
                   onChanged: (v) => _onSearchChanged(v, msgs),
                   onSubmitted: (_) {
                     if (total > 0) _stepMatch(1, msgs, matches);
@@ -3709,6 +3710,8 @@ class _ChatPageState extends State<_ChatPage> {
                           : ListView.builder(
                               controller: _scroll,
                               reverse: true,
+                              keyboardDismissBehavior:
+                                  ScrollViewKeyboardDismissBehavior.onDrag,
                               scrollCacheExtent:
                                   const ScrollCacheExtent.pixels(1400),
                               padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
@@ -5242,6 +5245,7 @@ class _ChatPageState extends State<_ChatPage> {
               child: TextField(
                 controller: _text,
                 focusNode: _focus,
+                onTapOutside: (_) => _focus.unfocus(),
                 minLines: 1,
                 maxLines: 5,
                 style: bodyStyle(13.5),

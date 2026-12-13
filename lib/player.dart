@@ -2776,7 +2776,12 @@ class _PlayerScreenState extends State<PlayerScreen>
               }
             },
             onLongPressStart: (d) {
-              if (_drawer.value > 0.05 || _fanOpen) return;
+              if (_drawer.value > 0.05 ||
+                  _fanOpen ||
+                  _seeking ||
+                  d.localPosition.dy > size.height - 115) {
+                return;
+              }
               _startHold(d.localPosition.dx, size.width);
             },
             onLongPressEnd: (_) => _stopHold(),
@@ -3009,13 +3014,6 @@ class _PlayerScreenState extends State<PlayerScreen>
                 ]),
           ),
           _moreFan(),
-          if (!PlatformEnv.isDesktop &&
-              prefs.timeComments &&
-              hub.currentPath.isNotEmpty) ...[
-            const SizedBox(width: 10),
-            _topGlass(Icons.mode_comment_rounded, 'Comment at timestamp',
-                _seekUi.toggleComment),
-          ],
           const SizedBox(width: 10),
           _topGlass(Icons.content_cut_rounded, 'Clip (C)',
               () => openClipEditor(context)),
@@ -3197,7 +3195,7 @@ class _PlayerScreenState extends State<PlayerScreen>
               builder: (context, pos, _) => SeekBar(
                 ui: _seekUi,
                 previewUrl: _previewUrl(),
-                height: MediaQuery.of(context).size.width < 780 ? 48 : 36,
+                height: MediaQuery.of(context).size.width < 780 ? 56 : 36,
                 onCommentBlur: () => _mainFocus.requestFocus(),
                 position: pos,
                 duration: hub.duration,
@@ -3262,11 +3260,14 @@ class _PlayerScreenState extends State<PlayerScreen>
           child: holding
               ? AnimatedBuilder(
                   animation: _bob,
-                  builder: (_, child) => Opacity(
-                    opacity:
-                        0.42 + 0.58 * Curves.easeInOut.transform(_bob.value),
-                    child: child,
-                  ),
+                  builder: (_, child) {
+                    final cyc = (_bob.value * 2.6) % 1.0;
+                    final wave = 1.0 - (cyc - 0.5).abs() * 2.0;
+                    return Opacity(
+                      opacity: 0.35 + 0.65 * Curves.easeInOut.transform(wave),
+                      child: child,
+                    );
+                  },
                   child: glassCircle,
                 )
               : TweenAnimationBuilder<double>(
@@ -5137,7 +5138,7 @@ class _SeekBarState extends State<SeekBar> {
       final big = dragging || _hover;
       final isTouch = !PlatformEnv.isDesktop;
       final barH = isTouch ? 12.0 : 10.0;
-      final thumbR = isTouch ? 11.5 : 8.5;
+      final thumbR = isTouch ? 13.0 : 8.5;
       const activeColor = _accent;
       final burstId = _burstId;
 

@@ -60,12 +60,15 @@ flutter:
 flutter_launcher_icons:
   image_path: "assets/icon/app_icon.png"
   android: true
+  adaptive_icon_background: "#000000"
+  adaptive_icon_foreground: "assets/icon/app_icon.png"
   ios: true
   remove_alpha_ios: true
+  background_color_ios: "#000000"
   web:
     generate: true
     image_path: "assets/icon/app_icon.png"
-    background_color: "#0A0612"
+    background_color: "#000000"
     theme_color: "#E040FB"
   windows:
     generate: true
