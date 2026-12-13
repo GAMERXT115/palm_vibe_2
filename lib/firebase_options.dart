@@ -17,15 +17,15 @@ import 'package:flutter/foundation.dart'
 class DefaultFirebaseOptions {
   static FirebaseOptions get currentPlatform {
     if (kIsWeb) {
-      return windows;
+      return web;
     }
     switch (defaultTargetPlatform) {
       case TargetPlatform.android:
-        return windows;
+        return android;
       case TargetPlatform.iOS:
-        return windows;
+        return ios;
       case TargetPlatform.macOS:
-        return windows;
+        return macos;
       case TargetPlatform.windows:
         return windows;
       case TargetPlatform.linux:
@@ -39,6 +39,50 @@ class DefaultFirebaseOptions {
         );
     }
   }
+
+  static const FirebaseOptions web = FirebaseOptions(
+    apiKey: 'AIzaSyAdrvNIQEORH58PnjLDdprjh7C1OYKJHfo',
+    appId: '1:384915080709:web:329bafe141fcdfac7b3e6c',
+    messagingSenderId: '384915080709',
+    projectId: 'palmvibe-59ae2',
+    authDomain: 'palmvibe-59ae2.firebaseapp.com',
+    databaseURL: 'https://palmvibe-59ae2-default-rtdb.europe-west1.firebasedatabase.app',
+    storageBucket: 'palmvibe-59ae2.firebasestorage.app',
+    measurementId: 'G-60G2GVT3G0',
+  );
+
+  static const FirebaseOptions android = FirebaseOptions(
+    apiKey: 'AIzaSyD1faYpeQGl9XaIIsl2y_it4RcU_4UtzXA',
+    appId: '1:384915080709:android:58ced95140911d087b3e6c',
+    messagingSenderId: '384915080709',
+    projectId: 'palmvibe-59ae2',
+    databaseURL: 'https://palmvibe-59ae2-default-rtdb.europe-west1.firebasedatabase.app',
+    storageBucket: 'palmvibe-59ae2.firebasestorage.app',
+  );
+
+  static const FirebaseOptions ios = FirebaseOptions(
+    apiKey: 'AIzaSyA1fwWZ2Vdp47-pwbRLF1HMBvqsv-eW2tA',
+    appId: '1:384915080709:ios:3c856b4fd05b87017b3e6c',
+    messagingSenderId: '384915080709',
+    projectId: 'palmvibe-59ae2',
+    databaseURL: 'https://palmvibe-59ae2-default-rtdb.europe-west1.firebasedatabase.app',
+    storageBucket: 'palmvibe-59ae2.firebasestorage.app',
+    androidClientId: '384915080709-6739tu5i4lmfe45ue4rto72lovsqga9v.apps.googleusercontent.com',
+    iosClientId: '384915080709-t4v2smmj6rod7n09e28osqbk18qaahap.apps.googleusercontent.com',
+    iosBundleId: 'com.hamtech.palmVibe',
+  );
+
+  static const FirebaseOptions macos = FirebaseOptions(
+    apiKey: 'AIzaSyA1fwWZ2Vdp47-pwbRLF1HMBvqsv-eW2tA',
+    appId: '1:384915080709:ios:3c856b4fd05b87017b3e6c',
+    messagingSenderId: '384915080709',
+    projectId: 'palmvibe-59ae2',
+    databaseURL: 'https://palmvibe-59ae2-default-rtdb.europe-west1.firebasedatabase.app',
+    storageBucket: 'palmvibe-59ae2.firebasestorage.app',
+    androidClientId: '384915080709-6739tu5i4lmfe45ue4rto72lovsqga9v.apps.googleusercontent.com',
+    iosClientId: '384915080709-t4v2smmj6rod7n09e28osqbk18qaahap.apps.googleusercontent.com',
+    iosBundleId: 'com.hamtech.palmVibe',
+  );
 
   static const FirebaseOptions windows = FirebaseOptions(
     apiKey: 'AIzaSyC4oyhSemEuvn4XMZU8PxaOYXwLsLwwgMQ',

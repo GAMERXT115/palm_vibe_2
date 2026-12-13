@@ -50,3 +50,5 @@ app.*.map.json
 backup/
 lib2/
 lib/fix.py
+
+secrets.json

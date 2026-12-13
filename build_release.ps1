@@ -34,7 +34,7 @@ if ($pubspecContent -match "version:\s*(\d+)\.(\d+)\.(\d+)(\+\d+)?") {
 
     # 4. Build Flutter Windows Release
     Write-Host "Building Flutter Windows release..." -ForegroundColor Cyan
-    flutter build windows --release
+    flutter build windows --release --dart-define-from-file=secrets.json
 
     # 5. Compile Inno Setup Installer
     if (Test-Path $isccPath) {
