@@ -438,7 +438,8 @@ class _HeroCarouselState extends State<_HeroCarousel> {
     _prefetch(0);
 
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      _controllerFor(0.75);
+      final frac = MediaQuery.of(context).size.width < 780 ? 0.86 : 0.75;
+      _controllerFor(frac);
       final n = widget.items.length;
       if (_hovering || !_pages.hasClients || n < 2) return;
       if (DateTime.now().difference(_lastActivity) <
@@ -493,7 +494,11 @@ class _HeroCarouselState extends State<_HeroCarousel> {
 
   @override
   Widget build(BuildContext context) {
-    _controllerFor(0.75);
+    final screenW = MediaQuery.of(context).size.width;
+    final isPhone = screenW < 780;
+    final frac = isPhone ? 0.86 : 0.75;
+    _controllerFor(frac);
+    final cardW = screenW * frac;
     final n = widget.items.length;
 
     if (n == 0) {
@@ -531,10 +536,7 @@ class _HeroCarouselState extends State<_HeroCarousel> {
               ).createShader(bounds),
               blendMode: BlendMode.dstIn,
               child: SizedBox(
-                height: MediaQuery.of(context).size.width < 780
-                    ? (MediaQuery.of(context).size.width * 0.56)
-                        .clamp(218.0, 320.0)
-                    : 444.0,
+                height: isPhone ? (cardW / 1.72).clamp(192.0, 260.0) : 444.0,
                 child: NotificationListener<ScrollNotification>(
                   onNotification: (note) {
                     if ((note is ScrollStartNotification &&
@@ -1024,16 +1026,23 @@ class _SlideText extends StatelessWidget {
                     border: Border.all(color: Colors.white.withAlpha(36)),
                   ),
                   clipBehavior: Clip.antiAlias,
-                  child: SingleChildScrollView(
-                    physics: const BouncingScrollPhysics(
-                      parent: AlwaysScrollableScrollPhysics(),
-                    ),
-                    padding:
-                        EdgeInsets.fromLTRB(14 * s, 10 * s, 14 * s, 10 * s),
-                    child: Text(
-                      item.description,
-                      style:
-                          bodyStyle((15.0 * s).clamp(11.5, 15.0), height: 1.35),
+                  child: NotificationListener<ScrollNotification>(
+                    onNotification: (_) => true,
+                    child: SingleChildScrollView(
+                      physics: const BouncingScrollPhysics(
+                        parent: AlwaysScrollableScrollPhysics(),
+                      ),
+                      padding: EdgeInsets.fromLTRB(
+                        compact ? 10 : 14 * s,
+                        compact ? 7 : 10 * s,
+                        compact ? 10 : 14 * s,
+                        compact ? 7 : 10 * s,
+                      ),
+                      child: Text(
+                        item.description,
+                        style: bodyStyle((15.0 * s).clamp(11.0, 15.0),
+                            height: 1.32),
+                      ),
                     ),
                   ),
                 ),

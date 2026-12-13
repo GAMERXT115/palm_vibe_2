@@ -855,10 +855,14 @@ class _BiometricLockScreenState extends State<BiometricLockScreen>
       }
       setState(() {
         _checking = false;
-        _status = 'Authentication cancelled. Tap below to try again.';
+        _status = 'Authentication failed or cancelled. Tap below to retry.';
       });
-    } catch (_) {
-      if (mounted) widget.onUnlocked();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _checking = false;
+        _status = 'Biometric check failed. Tap below or sign in with password.';
+      });
     }
   }
 

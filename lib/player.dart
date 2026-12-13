@@ -3124,19 +3124,19 @@ class _PlayerScreenState extends State<PlayerScreen>
           ),
         );
 
-    final isPhone = MediaQuery.of(context).size.width < 780;
+    final isPhone = !PlatformEnv.isDesktop;
     return Center(
       child: Row(mainAxisSize: MainAxisSize.min, children: [
-        btn(isPhone ? 54 : 78, isPhone ? 28 : 38, Icons.replay_10_rounded,
+        btn(isPhone ? 42 : 78, isPhone ? 20 : 38, Icons.replay_10_rounded,
             () => _skip(-10, bubble: false)),
-        SizedBox(width: isPhone ? 34 : 96),
+        SizedBox(width: isPhone ? 22 : 96),
         btn(
-            isPhone ? 82 : 118,
-            isPhone ? 46 : 66,
+            isPhone ? 60 : 118,
+            isPhone ? 34 : 66,
             hub.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
             hub.togglePlay),
-        SizedBox(width: isPhone ? 34 : 96),
-        btn(isPhone ? 54 : 78, isPhone ? 28 : 38, Icons.forward_10_rounded,
+        SizedBox(width: isPhone ? 22 : 96),
+        btn(isPhone ? 42 : 78, isPhone ? 20 : 38, Icons.forward_10_rounded,
             () => _skip(10, bubble: false)),
       ]),
     );
@@ -4168,6 +4168,9 @@ class _SeekBarState extends State<SeekBar> {
 
   double? _dragMs;
   double _lastDx = 0;
+  int? _pointerId;
+  Offset? _pointerDownPos;
+  bool _pointerMoved = false;
   bool _overCancel = false;
   bool _hover = false;
   bool _enlarged = false;
@@ -5158,38 +5161,60 @@ class _SeekBarState extends State<SeekBar> {
           setState(() => _hover = false);
           if (_overThumb) _thumbHover(false, frac);
         },
-        child: GestureDetector(
+        child: Listener(
           behavior: HitTestBehavior.opaque,
-          onTapUp: (d) {
-            if (maxMs <= 0) return;
-            final trackLocal = d.localPosition - const Offset(0, 24);
+          onPointerDown: (e) {
+            if (_pointerId != null || maxMs <= 0) return;
+            _pointerId = e.pointer;
+            _pointerDownPos = e.localPosition;
+            _pointerMoved = false;
+            final trackLocal = e.localPosition - const Offset(0, 24);
             final hit = _hitMarker(trackLocal, w, maxMs);
             if (hit != null) {
+              _pointerId = null;
               widget.onSeek(Duration(milliseconds: (hit.time * 1000).round()));
               if (PlayerPrefs.instance.timeComments) {
                 PlayerHub.instance.showCommentPop(hit);
               }
               return;
             }
-            if (!PlatformEnv.isDesktop &&
-                _commentsOn &&
-                (trackLocal.dx - x).abs() <= thumbR + 10) {
-              if (_cOpen) {
-                _closeCard();
-              } else {
-                _openCard(frac);
-              }
-              return;
-            }
-            widget.onSeek(
-                Duration(milliseconds: _msAt(trackLocal.dx, w, maxMs).round()));
+            _start(trackLocal, w, maxMs);
           },
-          onPanStart: (d) =>
-              _start(d.localPosition - const Offset(0, 24), w, maxMs),
-          onPanUpdate: (d) =>
-              _update(d.localPosition - const Offset(0, 24), w, maxMs),
-          onPanEnd: (_) => _end(),
-          onPanCancel: _end,
+          onPointerMove: (e) {
+            if (e.pointer != _pointerId) return;
+            if (_pointerDownPos != null &&
+                (e.localPosition - _pointerDownPos!).distance > 5) {
+              _pointerMoved = true;
+            }
+            _update(e.localPosition - const Offset(0, 24), w, maxMs);
+          },
+          onPointerUp: (e) {
+            if (e.pointer != _pointerId) return;
+            final down = _pointerDownPos;
+            final moved = _pointerMoved;
+            _pointerId = null;
+            _pointerDownPos = null;
+            _end();
+            if (!moved &&
+                down != null &&
+                !PlatformEnv.isDesktop &&
+                _commentsOn) {
+              final trackLocal = down - const Offset(0, 24);
+              if ((trackLocal.dx - x).abs() <= thumbR + 12) {
+                if (_cOpen) {
+                  _closeCard();
+                } else {
+                  _openCard(frac);
+                }
+              }
+            }
+          },
+          onPointerCancel: (e) {
+            if (e.pointer != _pointerId) return;
+            _pointerId = null;
+            _pointerDownPos = null;
+            _end();
+          },
           child: SizedBox(
             key: _trackKey,
             height: _trackArea + 24,

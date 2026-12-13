@@ -1399,7 +1399,13 @@ class _AppFlowState extends State<_AppFlow> {
     PlayerHub.instance.addListener(_onPlayerChanged);
 
     final accounts = SessionGate.savedAccounts.value;
-    if (accounts.length == 1 &&
+    if ((PlatformEnv.isIOS || PlatformEnv.isAndroid) &&
+        SessionGate.rememberMe &&
+        accounts.isNotEmpty &&
+        !SessionGate.signedOut.value &&
+        !SessionGate.switching.value) {
+      _biometricPending = true;
+    } else if (accounts.length == 1 &&
         !SessionGate.signedOut.value &&
         !SessionGate.switching.value &&
         !Api.instance.connected) {
@@ -1625,13 +1631,21 @@ class _AppFlowState extends State<_AppFlow> {
 
         if (!_addingAccount &&
             !switching &&
-            accounts.length == 1 &&
+            accounts.isNotEmpty &&
             _biometricPending) {
+          final target = accounts.firstWhere(
+            (a) =>
+                a.username.toLowerCase() ==
+                SessionGate.activeUser.toLowerCase(),
+            orElse: () => accounts.first,
+          );
           return BiometricLockScreen(
-            username: accounts.first.username,
+            username: target.username,
             onUnlocked: () {
               setState(() => _biometricPending = false);
-              _selectAccount(accounts.first);
+              if (!Api.instance.connected) {
+                _selectAccount(target);
+              }
             },
             onUsePassword: () async {
               setState(() => _biometricPending = false);
