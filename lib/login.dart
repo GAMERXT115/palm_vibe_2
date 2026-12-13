@@ -1,6 +1,8 @@
 import 'platform_env.dart';
 import 'package:firebase_auth/firebase_auth.dart' as fb_auth;
 import 'package:google_sign_in/google_sign_in.dart';
+
+import 'firebase_options.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'io_compat.dart' as io;
@@ -33,8 +35,10 @@ import 'widgets.dart';
 // -> OAuth client ID -> "Desktop app" (same project as Firebase), then paste
 // the client ID and secret here. Leave empty to hide the Google button.
 // ---------------------------------------------------------------------------
-const String kGoogleDesktopClientId = String.fromEnvironment('GOOGLE_DESKTOP_CLIENT_ID');
-const String kGoogleDesktopClientSecret = String.fromEnvironment('GOOGLE_DESKTOP_CLIENT_SECRET');
+const String kGoogleDesktopClientId =
+    String.fromEnvironment('GOOGLE_DESKTOP_CLIENT_ID');
+const String kGoogleDesktopClientSecret =
+    String.fromEnvironment('GOOGLE_DESKTOP_CLIENT_SECRET');
 
 // ---------------------------------------------------------------------------
 // Remembers that the person signed out on purpose, so the app does not log
@@ -468,6 +472,8 @@ class _Google {
     }
     if (!PlatformEnv.isDesktop) {
       final account = await GoogleSignIn(
+        clientId:
+            PlatformEnv.isIOS ? DefaultFirebaseOptions.ios.iosClientId : null,
         scopes: const ['email', 'profile'],
       ).signIn();
       if (account == null) {
