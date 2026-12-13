@@ -4,6 +4,7 @@ import 'io_compat.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:local_notifier/local_notifier.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -17,10 +18,36 @@ class DesktopNotify with WindowListener {
   static const String _appName = 'Palm Vibe';
 
   bool _ready = false;
+  bool _mobileReady = false;
+  int _mobileId = 100;
+  final FlutterLocalNotificationsPlugin _mobile =
+      FlutterLocalNotificationsPlugin();
   bool _highlighted = false;
   VoidCallback? _lastOnClick;
 
   Future<void> init() async {
+    if (PlatformEnv.isIOS || PlatformEnv.isAndroid) {
+      if (_mobileReady) return;
+      try {
+        const android = AndroidInitializationSettings('@mipmap/ic_launcher');
+        const ios = DarwinInitializationSettings(
+          requestAlertPermission: true,
+          requestBadgePermission: true,
+          requestSoundPermission: true,
+        );
+        await _mobile.initialize(
+          const InitializationSettings(android: android, iOS: ios),
+        );
+        await _mobile
+            .resolvePlatformSpecificImplementation<
+                AndroidFlutterLocalNotificationsPlugin>()
+            ?.requestNotificationsPermission();
+        _mobileReady = true;
+      } catch (e) {
+        debugPrint('[PalmVibe] Mobile notify init warning: $e');
+      }
+      return;
+    }
     if (!PlatformEnv.isDesktop) return;
     if (_ready) return;
     if (_nativeSetupDone) {
@@ -151,7 +178,8 @@ if ($p) {
       .replaceAll("'", '&apos;');
 
   Directory _configDir() {
-    final base = Platform.environment['LOCALAPPDATA'] ?? Directory.systemTemp.path;
+    final base =
+        Platform.environment['LOCALAPPDATA'] ?? Directory.systemTemp.path;
     final dir = Directory('$base${Platform.pathSeparator}PalmVibe');
     if (!dir.existsSync()) {
       dir.createSync(recursive: true);
@@ -162,7 +190,8 @@ if ($p) {
   Future<void> _syncReplyConfig() async {
     if (!Platform.isWindows) return;
     try {
-      final cfgFile = File('${_configDir().path}${Platform.pathSeparator}reply_cfg.json');
+      final cfgFile =
+          File('${_configDir().path}${Platform.pathSeparator}reply_cfg.json');
       final payload = jsonEncode({
         'url': Api.instance.baseUrl,
         'auth': Api.instance.authToken,
@@ -177,7 +206,8 @@ if ($p) {
     if (!Platform.isWindows) return;
     try {
       final dir = _configDir();
-      final psScript = File('${dir.path}${Platform.pathSeparator}pv_toast_handler.ps1');
+      final psScript =
+          File('${dir.path}${Platform.pathSeparator}pv_toast_handler.ps1');
 
       await psScript.writeAsString(r'''
 param([string]$uri)
@@ -225,10 +255,33 @@ try {
 } catch {}
 ''', flush: true);
 
-      final cmd = 'powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "${psScript.path}" "%1"';
-      await Process.run('reg', ['add', r'HKCU\Software\Classes\palmvibe-reply', '/ve', '/d', 'URL:PalmVibe Reply', '/f']);
-      await Process.run('reg', ['add', r'HKCU\Software\Classes\palmvibe-reply', '/v', 'URL Protocol', '/d', '', '/f']);
-      await Process.run('reg', ['add', r'HKCU\Software\Classes\palmvibe-reply\shell\open\command', '/ve', '/d', cmd, '/f']);
+      final cmd =
+          'powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "${psScript.path}" "%1"';
+      await Process.run('reg', [
+        'add',
+        r'HKCU\Software\Classes\palmvibe-reply',
+        '/ve',
+        '/d',
+        'URL:PalmVibe Reply',
+        '/f'
+      ]);
+      await Process.run('reg', [
+        'add',
+        r'HKCU\Software\Classes\palmvibe-reply',
+        '/v',
+        'URL Protocol',
+        '/d',
+        '',
+        '/f'
+      ]);
+      await Process.run('reg', [
+        'add',
+        r'HKCU\Software\Classes\palmvibe-reply\shell\open\command',
+        '/ve',
+        '/d',
+        cmd,
+        '/f'
+      ]);
     } catch (e) {
       debugPrint('[PalmVibe] Protocol register failed: $e');
     }
@@ -238,7 +291,8 @@ try {
     if (username.trim().isEmpty) return null;
     try {
       final safe = username.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-      final file = File('${Directory.systemTemp.path}${Platform.pathSeparator}pv_av_$safe.png');
+      final file = File(
+          '${Directory.systemTemp.path}${Platform.pathSeparator}pv_av_$safe.png');
 
       if (file.existsSync()) {
         final age = DateTime.now().difference(file.lastModifiedSync());
@@ -247,8 +301,11 @@ try {
         }
       }
 
-      final uri = Api.instance.uri('/api/social/avatar/${Uri.encodeComponent(username)}');
-      final res = await http.get(uri, headers: Api.instance.headers).timeout(const Duration(seconds: 5));
+      final uri = Api.instance
+          .uri('/api/social/avatar/${Uri.encodeComponent(username)}');
+      final res = await http
+          .get(uri, headers: Api.instance.headers)
+          .timeout(const Duration(seconds: 5));
       if (res.statusCode == 200 && res.bodyBytes.isNotEmpty) {
         await file.writeAsBytes(res.bodyBytes, flush: true);
         return file.path;
@@ -281,7 +338,8 @@ try {
           ? '<actions><input id="replyBox" type="text" placeHolderContent="Type a reply" /><action content="Send" arguments="${_xmlEscape(protoUrl)}" activationType="protocol" hint-inputId="replyBox" /></actions>'
           : '';
 
-      final xml = '<toast activationType="protocol" launch="palmvibe-reply://open">'
+      final xml =
+          '<toast activationType="protocol" launch="palmvibe-reply://open">'
           '<visual><binding template="ToastGeneric">'
           '<text>${_xmlEscape(title)}</text>'
           '<text>${_xmlEscape(body)}</text>'
@@ -303,7 +361,14 @@ try {
   [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show(\$toast)
 }
 ''';
-      final res = await Process.run('powershell', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', ps]);
+      final res = await Process.run('powershell', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-WindowStyle',
+        'Hidden',
+        '-Command',
+        ps
+      ]);
       if (res.exitCode != 0) {
         debugPrint('[PalmVibe] WinRT stderr: ${res.stderr}');
       }
@@ -324,6 +389,33 @@ try {
     VoidCallback? onClick,
     bool force = false,
   }) async {
+    if (PlatformEnv.isIOS || PlatformEnv.isAndroid) {
+      if (!_mobileReady) await init();
+      if (!_mobileReady) return;
+      try {
+        final details = NotificationDetails(
+          android: AndroidNotificationDetails(
+            'palmvibe_alerts',
+            'Palm Vibe Alerts',
+            channelDescription: 'Messages, friend requests, and downloads',
+            importance: Importance.high,
+            priority: Priority.high,
+            styleInformation: BigTextStyleInformation(body),
+          ),
+          iOS: DarwinNotificationDetails(
+            subtitle: subtitle,
+            presentAlert: true,
+            presentBadge: true,
+            presentSound: true,
+            threadIdentifier: replyUser,
+          ),
+        );
+        await _mobile.show(++_mobileId, title, body, details);
+      } catch (e) {
+        debugPrint('[PalmVibe] Mobile notify show failed: $e');
+      }
+      return;
+    }
     if (!_ready) await init();
     if (!_ready) return;
 
@@ -334,8 +426,14 @@ try {
     _lastOnClick = onClick;
     await _highlightTaskbar();
 
-    final validHero = (imagePath != null && imagePath.isNotEmpty && File(imagePath).existsSync()) ? imagePath : null;
-    final validAvatar = (avatarUser != null && avatarUser.isNotEmpty) ? await _fetchAvatarFile(avatarUser) : null;
+    final validHero = (imagePath != null &&
+            imagePath.isNotEmpty &&
+            File(imagePath).existsSync())
+        ? imagePath
+        : null;
+    final validAvatar = (avatarUser != null && avatarUser.isNotEmpty)
+        ? await _fetchAvatarFile(avatarUser)
+        : null;
 
     if (Platform.isWindows) {
       final ok = await _showWinRtToast(

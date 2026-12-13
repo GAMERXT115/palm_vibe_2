@@ -8,6 +8,7 @@ import 'io_compat.dart';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
+import 'package:background_downloader/background_downloader.dart' as bg;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
@@ -128,9 +129,21 @@ class Downloads extends ChangeNotifier {
 
   Future<void> init() async {
     if (PlatformEnv.isWeb) return;
-    _appDir = Directory(((await getApplicationSupportDirectory()) as dynamic).path);
+    _appDir =
+        Directory(((await getApplicationSupportDirectory()) as dynamic).path);
     Directory('${_appDir!.path}${Platform.pathSeparator}downloads')
         .createSync(recursive: true);
+    if (PlatformEnv.isIOS || PlatformEnv.isAndroid) {
+      bg.FileDownloader().configureNotification(
+        running: const bg.TaskNotification(
+            'Downloading {displayName}', '{progress}'),
+        complete:
+            const bg.TaskNotification('Download Complete', '{displayName}'),
+        error: const bg.TaskNotification('Download Failed', '{displayName}'),
+        progressBar: true,
+      );
+      await bg.FileDownloader().trackTasks();
+    }
     // Nothing is loaded until an account signs in (see switchUser).
     _open(_wantedKey);
     notifyListeners();
@@ -363,13 +376,13 @@ class Downloads extends ChangeNotifier {
     final posterFile =
         File('${metaDir.path}${Platform.pathSeparator}poster.jpg');
     if (!posterFile.existsSync()) {
-      unawaited(_downloadBytes(Api.instance.posterUrl(item), posterFile));
+      await _downloadBytes(Api.instance.posterUrl(item), posterFile);
     }
     if (item.bannerPath != null) {
       final bannerFile =
           File('${metaDir.path}${Platform.pathSeparator}banner.jpg');
       if (!bannerFile.existsSync()) {
-        unawaited(_downloadBytes(Api.instance.bannerUrl(item), bannerFile));
+        await _downloadBytes(Api.instance.bannerUrl(item), bannerFile);
       }
     }
 
@@ -390,10 +403,10 @@ class Downloads extends ChangeNotifier {
           final thumb = File(
               '${metaDir.path}${Platform.pathSeparator}thumbs${Platform.pathSeparator}${e.path.hashCode.toUnsigned(32).toRadixString(16)}.jpg');
           if (!thumb.existsSync()) {
-            unawaited(_downloadBytes(
+            await _downloadBytes(
               Api.instance.sceneUrl(item.category, e.path, 90, width: 480),
               thumb,
-            ));
+            );
           }
           eps.add({
             'number': e.number,
@@ -451,7 +464,90 @@ class Downloads extends ChangeNotifier {
     }
   }
 
+  Future<void> _downloadMobileBg(DownloadTask t, Directory dir) async {
+    final dest = File('${dir.path}${Platform.pathSeparator}${t.fileName}');
+    final streamUrl = Api.instance.streamUrl(t.category, t.path, raw: true);
+    try {
+      final head = await http
+          .head(Uri.parse(streamUrl), headers: Api.instance.headers)
+          .timeout(const Duration(seconds: 8));
+      final len = int.tryParse(head.headers['content-length'] ?? '') ?? 0;
+      if (len > 0) t.total = len;
+    } catch (_) {}
+    final bgTask = bg.DownloadTask(
+      taskId: t.id,
+      url: streamUrl,
+      headers: Api.instance.headers,
+      filename: t.fileName,
+      directory: 'downloads${Platform.pathSeparator}$_userKey',
+      baseDirectory: bg.BaseDirectory.applicationSupport,
+      displayName: t.isTv ? '${t.title} (${t.subtitle})' : t.title,
+      updates: bg.Updates.statusAndProgress,
+      allowPause: true,
+    );
+    var last = DateTime.now();
+    var lastBytes = 0;
+    final res = await bg.FileDownloader().download(
+      bgTask,
+      onProgress: (prog) {
+        if (t.cancelled) {
+          unawaited(bg.FileDownloader().cancelTaskWithId(t.id));
+          return;
+        }
+        if (prog > 0 && prog <= 1.0) {
+          if (t.total > 0) {
+            t.received = (prog * t.total).round();
+          } else {
+            t.total = 1000;
+            t.received = (prog * 1000).round();
+          }
+        }
+        final now = DateTime.now();
+        final ms = now.difference(last).inMilliseconds;
+        if (ms >= 300) {
+          final delta = math.max(0, t.received - lastBytes);
+          final instant = (delta * 1000.0) / ms;
+          t.speedBps =
+              t.speedBps <= 0 ? instant : (t.speedBps * 0.45 + instant * 0.55);
+          t.speedHistory.add(t.speedBps);
+          if (t.speedHistory.length > 60) t.speedHistory.removeAt(0);
+          last = now;
+          lastBytes = t.received;
+          notifyListeners();
+        }
+      },
+    );
+    if (t.cancelled) {
+      if (dest.existsSync()) dest.deleteSync();
+      return;
+    }
+    if (res.status == bg.TaskStatus.complete && dest.existsSync()) {
+      t.localPath = dest.path;
+      t.received = t.total > 0 ? t.total : dest.lengthSync();
+      t.total = t.received;
+      await _downloadSubtitlesFor(t, dir);
+      t.status = DlStatus.done;
+      SocialService.instance.notifyDownloadComplete(t);
+    } else {
+      t.status = DlStatus.failed;
+    }
+  }
+
   Future<void> _download(DownloadTask t) async {
+    if (PlatformEnv.isIOS || PlatformEnv.isAndroid) {
+      t.status = DlStatus.downloading;
+      notifyListeners();
+      try {
+        final dir = _dir;
+        if (dir == null) throw Exception('Not signed in');
+        await _downloadMobileBg(t, dir);
+      } catch (_) {
+        t.status = DlStatus.failed;
+      }
+      _save();
+      notifyListeners();
+      return;
+    }
     final client = http.Client();
     t.status = DlStatus.downloading;
     notifyListeners();
@@ -587,6 +683,12 @@ class Downloads extends ChangeNotifier {
         final f = File(s['path'] ?? '');
         if (f.existsSync()) f.deleteSync();
       }
+      if (!t.isTv) {
+        final m = metaDirFor(t.category, t.itemPath);
+        if (m != null && m.existsSync()) {
+          m.deleteSync(recursive: true);
+        }
+      }
     } catch (_) {}
     _save();
     notifyListeners();
@@ -660,14 +762,17 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
           }
         }
 
+        final isPhone = MediaQuery.of(context).size.width < 780;
+        final hPad = isPhone ? 16.0 : 32.0;
         final totalTitles = showOrder.length + movies.length;
         if (totalTitles == 0) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(32, 24, 32, 12),
-                child: Text('Downloads', style: displayStyle(34)),
+                padding: EdgeInsets.fromLTRB(hPad, isPhone ? 16 : 24, hPad, 12),
+                child:
+                    Text('Downloads', style: displayStyle(isPhone ? 26 : 34)),
               ),
               Expanded(
                 child: Center(
@@ -692,62 +797,64 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
             movies.skip(safePage * _pageSize).take(_pageSize).toList();
 
         return ListView(
-          padding: const EdgeInsets.fromLTRB(0, 24, 0, 48),
+          padding: EdgeInsets.fromLTRB(0, isPhone ? 16 : 24, 0, 48),
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(32, 0, 32, 20),
+              padding: EdgeInsets.fromLTRB(hPad, 0, hPad, isPhone ? 14 : 20),
               child: Row(children: [
-                Text('Downloads', style: displayStyle(34)),
-                const SizedBox(width: 16),
+                Text('Downloads', style: displayStyle(isPhone ? 26 : 34)),
+                SizedBox(width: isPhone ? 10 : 16),
                 Text('$totalTitles ${totalTitles == 1 ? 'title' : 'titles'}',
-                    style: bodyStyle(14, color: AppColors.textDim)),
+                    style:
+                        bodyStyle(isPhone ? 13 : 14, color: AppColors.textDim)),
               ]),
             ),
             if (showOrder.isNotEmpty) ...[
               Padding(
-                padding: const EdgeInsets.fromLTRB(32, 0, 32, 12),
+                padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 10),
                 child: Row(children: [
-                  Text('TV Shows', style: displayStyle(22)),
+                  Text('TV Shows', style: displayStyle(isPhone ? 19 : 22)),
                   const SizedBox(width: 10),
                   Text('${showOrder.length}',
                       style: bodyStyle(14, color: AppColors.textDim)),
                 ]),
               ),
               SizedBox(
-                height: 328,
+                height: isPhone ? 256 : 328,
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 32),
+                  padding: EdgeInsets.symmetric(horizontal: hPad),
                   itemCount: showOrder.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 16),
+                  separatorBuilder: (_, __) =>
+                      SizedBox(width: isPhone ? 10 : 16),
                   itemBuilder: (context, i) => SizedBox(
-                    width: 170,
+                    width: isPhone ? 124 : 170,
                     child: _showPosterCard(context, showGroups[showOrder[i]]!),
                   ),
                 ),
               ),
-              const SizedBox(height: 28),
+              SizedBox(height: isPhone ? 20 : 28),
             ],
             if (movies.isNotEmpty) ...[
               Padding(
-                padding: const EdgeInsets.fromLTRB(32, 0, 32, 14),
+                padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 12),
                 child: Row(children: [
-                  Text('Movies', style: displayStyle(22)),
+                  Text('Movies', style: displayStyle(isPhone ? 19 : 22)),
                   const SizedBox(width: 10),
                   Text('${movies.length}',
                       style: bodyStyle(14, color: AppColors.textDim)),
                 ]),
               ),
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 32),
+                padding: EdgeInsets.symmetric(horizontal: hPad),
                 child: GridView.builder(
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
-                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 210,
-                    mainAxisSpacing: 22,
-                    crossAxisSpacing: 16,
-                    childAspectRatio: 0.53,
+                  gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: isPhone ? 132 : 210,
+                    mainAxisSpacing: isPhone ? 14 : 22,
+                    crossAxisSpacing: isPhone ? 10 : 16,
+                    childAspectRatio: isPhone ? 0.52 : 0.53,
                   ),
                   itemCount: pageMovies.length,
                   itemBuilder: (context, i) =>
@@ -834,8 +941,8 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                 color: Colors.black.withAlpha(185),
                 borderRadius: BorderRadius.circular(7),
               ),
-              child: Text('TV',
-                  style: bodyStyle(10.5, weight: FontWeight.w800)),
+              child:
+                  Text('TV', style: bodyStyle(10.5, weight: FontWeight.w800)),
             ),
           ),
           Positioned(
@@ -990,12 +1097,13 @@ Future<bool> _showGlassDeleteDialog(
   required String message,
   required String confirmLabel,
 }) async {
+  final isPhone = MediaQuery.of(context).size.width < 780;
   final ok = await showDialog<bool>(
     context: context,
     barrierColor: Colors.black.withAlpha(165),
     builder: (ctx) => Dialog(
       backgroundColor: Colors.transparent,
-      insetPadding: const EdgeInsets.all(24),
+      insetPadding: EdgeInsets.all(isPhone ? 16 : 24),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 420),
         child: ClipRRect(
@@ -1076,20 +1184,21 @@ Future<void> _confirmRemoveShow(
   }
 }
 
-Future<void> _confirmRemoveDownload(BuildContext context, DownloadTask t) async {
+Future<void> _confirmRemoveDownload(
+    BuildContext context, DownloadTask t) async {
   final isActive =
       t.status == DlStatus.downloading || t.status == DlStatus.queued;
-  if (isActive) {
-    Downloads.instance.remove(t);
-    return;
-  }
   final ok = await _showGlassDeleteDialog(
     context,
-    title: 'Delete download?',
-    message: t.isTv
-        ? 'Remove ${t.title} (${t.subtitle}) from your offline downloads?'
-        : 'Remove "${t.title}" from your offline downloads?',
-    confirmLabel: 'Delete',
+    title: isActive ? 'Cancel download?' : 'Delete download?',
+    message: isActive
+        ? (t.isTv
+            ? 'Stop and remove ${t.title} (${t.subtitle}) from your download queue?'
+            : 'Stop and remove "${t.title}" from your download queue?')
+        : (t.isTv
+            ? 'Remove ${t.title} (${t.subtitle}) from your offline downloads?'
+            : 'Remove "${t.title}" from your offline downloads?'),
+    confirmLabel: isActive ? 'Cancel download' : 'Delete',
   );
   if (ok) {
     Downloads.instance.remove(t);
@@ -1230,7 +1339,8 @@ class _OfflineShowDialogState extends State<_OfflineShowDialog> {
                         if (bannerFile != null)
                           Image.file((bannerFile) as dynamic, fit: BoxFit.cover)
                         else if (posterFile != null)
-                          Image.file((posterFile) as dynamic, fit: BoxFit.cover),
+                          Image.file((posterFile) as dynamic,
+                              fit: BoxFit.cover),
                         Positioned.fill(
                           child: DecoratedBox(
                             decoration: BoxDecoration(
@@ -1345,7 +1455,8 @@ class _OfflineShowDialogState extends State<_OfflineShowDialog> {
                                 width: 150,
                                 height: 225,
                                 child: posterFile != null
-                                    ? Image.file((posterFile) as dynamic, fit: BoxFit.cover)
+                                    ? Image.file((posterFile) as dynamic,
+                                        fit: BoxFit.cover)
                                     : PosterArt(item: item),
                               ),
                             ),
@@ -1493,7 +1604,8 @@ class _OfflineShowDialogState extends State<_OfflineShowDialog> {
     );
   }
 
-  Widget _episodeTile(BuildContext context, MediaItem item, int seasonNum, Map<String, dynamic> ep, bool online) {
+  Widget _episodeTile(BuildContext context, MediaItem item, int seasonNum,
+      Map<String, dynamic> ep, bool online) {
     final epNum = (ep['number'] as num?)?.toInt() ?? 0;
     final epName = '${ep['name'] ?? 'Episode $epNum'}';
     final epPath = '${ep['path'] ?? ''}';
@@ -1507,10 +1619,12 @@ class _OfflineShowDialogState extends State<_OfflineShowDialog> {
 
     final task = Downloads.instance.taskFor(widget.category, epPath);
     final done = task?.status == DlStatus.done;
-    final busy = task != null && (task.status == DlStatus.queued || task.status == DlStatus.downloading);
+    final busy = task != null &&
+        (task.status == DlStatus.queued || task.status == DlStatus.downloading);
     final isGhost = task == null || task.status == DlStatus.failed;
 
-    final thumbFile = Downloads.instance.localEpisodeThumb(widget.category, widget.itemPath, epPath);
+    final thumbFile = Downloads.instance
+        .localEpisodeThumb(widget.category, widget.itemPath, epPath);
     final cleanTitle = splitEpisode(epName).title.trim();
     final hasRealTitle = cleanTitle.isNotEmpty &&
         !RegExp(r'^episode\s*\d+$', caseSensitive: false).hasMatch(cleanTitle);
@@ -1530,9 +1644,13 @@ class _OfflineShowDialogState extends State<_OfflineShowDialog> {
       child: Container(
         margin: const EdgeInsets.only(bottom: 10),
         decoration: BoxDecoration(
-          color: isGhost ? AppColors.surfaceHigh.withAlpha(110) : AppColors.surfaceHigh,
+          color: isGhost
+              ? AppColors.surfaceHigh.withAlpha(110)
+              : AppColors.surfaceHigh,
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: isGhost ? AppColors.line : AppColors.primary.withAlpha(90)),
+          border: Border.all(
+              color:
+                  isGhost ? AppColors.line : AppColors.primary.withAlpha(90)),
         ),
         clipBehavior: Clip.antiAlias,
         child: Stack(
@@ -1560,13 +1678,16 @@ class _OfflineShowDialogState extends State<_OfflineShowDialog> {
                         children: [
                           const ColoredBox(color: AppColors.line),
                           if (thumbFile != null)
-                            Image.file((thumbFile) as dynamic, fit: BoxFit.cover)
+                            Image.file((thumbFile) as dynamic,
+                                fit: BoxFit.cover)
                           else if (online)
                             Image.network(
-                              Api.instance.sceneUrl(widget.category, epPath, 90, width: 480),
+                              Api.instance.sceneUrl(widget.category, epPath, 90,
+                                  width: 480),
                               headers: Api.instance.headers,
                               fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                              errorBuilder: (_, __, ___) =>
+                                  const SizedBox.shrink(),
                             ),
                           Positioned(
                             right: 6,
@@ -1577,9 +1698,14 @@ class _OfflineShowDialogState extends State<_OfflineShowDialog> {
                                 final txt = DownloadsScreen.formatDuration(sec);
                                 if (txt.isEmpty) return const SizedBox.shrink();
                                 return Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                  decoration: BoxDecoration(color: Colors.black.withAlpha(190), borderRadius: BorderRadius.circular(6)),
-                                  child: Text(txt, style: bodyStyle(11, weight: FontWeight.w800)),
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(
+                                      color: Colors.black.withAlpha(190),
+                                      borderRadius: BorderRadius.circular(6)),
+                                  child: Text(txt,
+                                      style: bodyStyle(11,
+                                          weight: FontWeight.w800)),
                                 );
                               },
                             ),
@@ -1612,7 +1738,9 @@ class _OfflineShowDialogState extends State<_OfflineShowDialog> {
                               ? 'Downloaded${task!.total > 0 ? '  •  ${DownloadsScreen.formatSize(task.total)}' : ''}'
                               : busy
                                   ? busyStatus
-                                  : (online ? 'Not downloaded — tap download to save offline' : 'Not downloaded (connect to Wi-Fi to download)'),
+                                  : (online
+                                      ? 'Not downloaded — tap download to save offline'
+                                      : 'Not downloaded (connect to Wi-Fi to download)'),
                           style: bodyStyle(
                             12.5,
                             weight: busy ? FontWeight.w700 : FontWeight.w500,
@@ -1632,11 +1760,13 @@ class _OfflineShowDialogState extends State<_OfflineShowDialog> {
                             item: item,
                             localFile: task!.localPath,
                             progressPath: task.path,
-                            localTitle: '${task.title}  S$seasonNum E$epNum  •  $cleanTitle',
+                            localTitle:
+                                '${task.title}  S$seasonNum E$epNum  •  $cleanTitle',
                           ),
                         ));
                       },
-                      icon: const Icon(Icons.play_circle_fill_rounded, size: 32, color: AppColors.primaryLight),
+                      icon: const Icon(Icons.play_circle_fill_rounded,
+                          size: 32, color: AppColors.primaryLight),
                     ),
                     IconButton(
                       tooltip: 'Delete download',
@@ -1651,16 +1781,28 @@ class _OfflineShowDialogState extends State<_OfflineShowDialog> {
                     ),
                   ] else ...[
                     IconButton(
-                      tooltip: online ? 'Download episode' : 'Connect to server to download',
+                      tooltip: online
+                          ? 'Download episode'
+                          : 'Connect to server to download',
                       onPressed: online
                           ? () {
-                              final sObj = Season(number: seasonNum, name: 'Season $seasonNum', episodes: [
-                                Episode(number: epNum, name: epName, path: epPath),
-                              ]);
-                              Downloads.instance.downloadEpisode(item, sObj, sObj.episodes.first);
+                              final sObj = Season(
+                                  number: seasonNum,
+                                  name: 'Season $seasonNum',
+                                  episodes: [
+                                    Episode(
+                                        number: epNum,
+                                        name: epName,
+                                        path: epPath),
+                                  ]);
+                              Downloads.instance.downloadEpisode(
+                                  item, sObj, sObj.episodes.first);
                             }
                           : null,
-                      icon: Icon(Icons.download_rounded, color: online ? AppColors.primaryLight : AppColors.textDim),
+                      icon: Icon(Icons.download_rounded,
+                          color: online
+                              ? AppColors.primaryLight
+                              : AppColors.textDim),
                     ),
                   ],
                 ],

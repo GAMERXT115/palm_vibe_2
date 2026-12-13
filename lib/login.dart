@@ -2,7 +2,6 @@ import 'platform_env.dart';
 import 'package:firebase_auth/firebase_auth.dart' as fb_auth;
 import 'package:flutter_web_auth_2/flutter_web_auth_2.dart';
 
-import 'firebase_options.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'io_compat.dart' as io;
@@ -87,7 +86,9 @@ class SessionGate {
   static const String _flagKey = 'palmvibe_signed_out';
   static const String _userKey = 'palmvibe_active_user';
   static const String _accountsKey = 'palmvibe_saved_accounts';
+  static const String _rememberKey = 'palmvibe_remember_me';
 
+  static bool rememberMe = true;
   static final ValueNotifier<bool> signedOut = ValueNotifier<bool>(false);
   static final ValueNotifier<bool> switching = ValueNotifier<bool>(false);
   static final ValueNotifier<List<SavedAccount>> savedAccounts =
@@ -167,7 +168,8 @@ class SessionGate {
   static Future<void> load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final flag = prefs.getBool(_flagKey) ?? false;
+      rememberMe = prefs.getBool(_rememberKey) ?? true;
+      final flag = (prefs.getBool(_flagKey) ?? false) || !rememberMe;
       var user = prefs.getString(_userKey) ?? '';
       final rawList = prefs.getString(_accountsKey) ?? '';
       final parsed = <SavedAccount>[];
@@ -231,11 +233,18 @@ class SessionGate {
     _applyDownloads();
     signedOut.value = false;
     switching.value = false;
-    await saveAccount(username: user, token: Api.instance.password);
+    if (rememberMe) {
+      await saveAccount(username: user, token: Api.instance.password);
+    }
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_flagKey, false);
-      await prefs.setString(_userKey, user);
+      await prefs.setBool(_rememberKey, rememberMe);
+      await prefs.setBool(_flagKey, !rememberMe);
+      if (rememberMe) {
+        await prefs.setString(_userKey, user);
+      } else {
+        await prefs.remove(_userKey);
+      }
     } catch (_) {}
   }
 }
@@ -714,6 +723,7 @@ class _LoginScreenState extends State<LoginScreen> {
   String _iso = _deviceCountry;
   String _dial = '';
 
+  bool _rememberMe = SessionGate.rememberMe;
   bool _busy = false;
   String? _error;
   String? _info;
@@ -778,6 +788,7 @@ class _LoginScreenState extends State<LoginScreen> {
   // --- flows ---------------------------------------------------------------
 
   Future<void> _connect(String username, String sessionToken) async {
+    SessionGate.rememberMe = _rememberMe;
     final ok = await Api.instance.connect(
       Api.instance.baseUrl,
       username,
@@ -1120,6 +1131,34 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
+  Widget _rememberRow() {
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: _busy ? null : () => setState(() => _rememberMe = !_rememberMe),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 24,
+              height: 24,
+              child: Checkbox(
+                value: _rememberMe,
+                onChanged: _busy
+                    ? null
+                    : (v) => setState(() => _rememberMe = v ?? true),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text('Remember me',
+                style: bodyStyle(13.5, color: AppColors.textDim)),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _link(String label, VoidCallback onPressed) {
     return TextButton(
       onPressed: _busy ? null : onPressed,
@@ -1159,9 +1198,12 @@ class _LoginScreenState extends State<LoginScreen> {
           _emailField(),
           const SizedBox(height: 14),
           _passwordFields(confirm: false),
-          Align(
-            alignment: Alignment.centerRight,
-            child: _link('Forgot password?', _forgotPassword),
+          Row(
+            children: [
+              _rememberRow(),
+              const Spacer(),
+              _link('Forgot password?', _forgotPassword),
+            ],
           ),
           _messages(),
           const SizedBox(height: 18),
@@ -1174,6 +1216,8 @@ class _LoginScreenState extends State<LoginScreen> {
       case _Mode.signUp:
         return [
           _profileFields(lockEmail: false, withPassword: true),
+          const SizedBox(height: 10),
+          _rememberRow(),
           _messages(),
           const SizedBox(height: 22),
           _primaryButton('Create account', _signUpEmail),

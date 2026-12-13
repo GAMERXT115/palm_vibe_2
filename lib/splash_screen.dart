@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:local_auth/local_auth.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:screen_retriever/screen_retriever.dart';
 import 'package:window_manager/window_manager.dart';
@@ -20,23 +21,23 @@ class SplashWindow {
   static Future<void> prepare() async {
     if (!PlatformEnv.isDesktop) return;
     await windowManager.waitUntilReadyToShow(
-        const WindowOptions(
-          size: Size(width, height),
-          minimumSize: Size(width, height),
-          title: AppConfig.appName,
-          backgroundColor: Colors.transparent,
-        ),
-        () async {
-          await windowManager.setAsFrameless();
-          await windowManager.setHasShadow(false);
-          await windowManager.setBackgroundColor(Colors.transparent);
-          await windowManager.setResizable(false);
-          await windowManager.setSize(const Size(width, height));
-          await windowManager.setAlignment(Alignment.center);
-          await windowManager.show();
-          await windowManager.focus();
-        },
-      );
+      const WindowOptions(
+        size: Size(width, height),
+        minimumSize: Size(width, height),
+        title: AppConfig.appName,
+        backgroundColor: Colors.transparent,
+      ),
+      () async {
+        await windowManager.setAsFrameless();
+        await windowManager.setHasShadow(false);
+        await windowManager.setBackgroundColor(Colors.transparent);
+        await windowManager.setResizable(false);
+        await windowManager.setSize(const Size(width, height));
+        await windowManager.setAlignment(Alignment.center);
+        await windowManager.show();
+        await windowManager.focus();
+      },
+    );
   }
 
   /// Gives the app window its frame back: no Windows title bar (the app draws
@@ -287,7 +288,12 @@ class _SplashLauncherState extends State<SplashLauncher>
         _zooming = true;
       });
       await _reveal.forward();
-      if (mounted) setState(() { _done = true; _fit = true; });
+      if (mounted) {
+        setState(() {
+          _done = true;
+          _fit = true;
+        });
+      }
       return;
     }
     final from = await windowManager.getBounds();
@@ -580,7 +586,9 @@ class _SplashLauncherState extends State<SplashLauncher>
                 ),
               ],
             );
-            return PlatformEnv.isDesktop ? stack : ColoredBox(color: AppColors.bg, child: stack);
+            return PlatformEnv.isDesktop
+                ? stack
+                : ColoredBox(color: AppColors.bg, child: stack);
           },
         );
       },
@@ -776,6 +784,163 @@ class _SparkPainter extends CustomPainter {
 
 /// Shown instead of the login form when a login is already remembered on this
 /// PC and the app is signing it in with the server.
+/// Face ID / Fingerprint gate shown on mobile before auto-signing in.
+class BiometricLockScreen extends StatefulWidget {
+  const BiometricLockScreen({
+    super.key,
+    required this.username,
+    required this.onUnlocked,
+    required this.onUsePassword,
+  });
+
+  final String username;
+  final VoidCallback onUnlocked;
+  final VoidCallback onUsePassword;
+
+  @override
+  State<BiometricLockScreen> createState() => _BiometricLockScreenState();
+}
+
+class _BiometricLockScreenState extends State<BiometricLockScreen>
+    with SingleTickerProviderStateMixin {
+  static const Color _primaryPurple = Color(0xFF8A2BE2);
+  static const Color _lightPurple = Color(0xFFB19CD9);
+  final LocalAuthentication _auth = LocalAuthentication();
+  late final AnimationController _pulse = AnimationController(
+    duration: const Duration(milliseconds: 1500),
+    vsync: this,
+  )..repeat(reverse: true);
+  late final Animation<double> _glow = Tween<double>(begin: 1, end: 1.5)
+      .animate(CurvedAnimation(parent: _pulse, curve: Curves.easeInOut));
+
+  bool _checking = false;
+  String? _status;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _authenticate());
+  }
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  Future<void> _authenticate() async {
+    if (_checking) return;
+    setState(() {
+      _checking = true;
+      _status = null;
+    });
+    try {
+      final supported = await _auth.isDeviceSupported();
+      final canCheck = await _auth.canCheckBiometrics;
+      if (!supported && !canCheck) {
+        if (mounted) widget.onUnlocked();
+        return;
+      }
+      final ok = await _auth.authenticate(
+        localizedReason: 'Verify your identity to sign in to Palm Vibe',
+        options: const AuthenticationOptions(
+          stickyAuth: true,
+          biometricOnly: false,
+        ),
+      );
+      if (!mounted) return;
+      if (ok) {
+        widget.onUnlocked();
+        return;
+      }
+      setState(() {
+        _checking = false;
+        _status = 'Authentication cancelled. Tap below to try again.';
+      });
+    } catch (_) {
+      if (mounted) widget.onUnlocked();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final user = widget.username.trim();
+    return Scaffold(
+      backgroundColor: AppColors.bg,
+      body: SafeArea(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(28),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AnimatedBuilder(
+                  animation: _glow,
+                  builder: (context, child) => Container(
+                    width: 112,
+                    height: 112,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      boxShadow: [
+                        BoxShadow(
+                          color: _primaryPurple.withValues(
+                              alpha: 0.5 * _glow.value),
+                          blurRadius: 30 * _glow.value,
+                          spreadRadius: 5 * _glow.value,
+                        ),
+                      ],
+                    ),
+                    child: child,
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(56),
+                    child: Image.asset(AppConfig.logoAsset,
+                        width: 112, height: 112, fit: BoxFit.cover),
+                  ),
+                ),
+                const SizedBox(height: 34),
+                Text(PlatformEnv.isIOS ? 'Face ID' : 'Biometric Unlock',
+                    style: displayStyle(24)),
+                if (user.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text('@$user',
+                      style: bodyStyle(14, color: AppColors.textDim)),
+                ],
+                const SizedBox(height: 22),
+                FilledButton.icon(
+                  onPressed: _checking ? null : _authenticate,
+                  icon: Icon(
+                    PlatformEnv.isIOS
+                        ? Icons.face_rounded
+                        : Icons.fingerprint_rounded,
+                    size: 22,
+                  ),
+                  label: Text(_checking
+                      ? 'Verifying...'
+                      : (PlatformEnv.isIOS
+                          ? 'Unlock with Face ID'
+                          : 'Unlock with Biometrics')),
+                ),
+                if (_status != null) ...[
+                  const SizedBox(height: 14),
+                  Text(_status!,
+                      textAlign: TextAlign.center,
+                      style: bodyStyle(13, color: _lightPurple)),
+                ],
+                const SizedBox(height: 12),
+                TextButton(
+                  onPressed: widget.onUsePassword,
+                  child: const Text('Sign in with password instead'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class LoggingInScreen extends StatefulWidget {
   const LoggingInScreen({super.key});
 

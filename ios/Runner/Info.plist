@@ -46,6 +46,8 @@
 	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>Palm Vibe needs camera access to take photos.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Palm Vibe uses Face ID to quickly unlock your saved account.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Palm Vibe needs access to your photo library to pick profile pictures, banners, and chat images.</string>
 	<key>UIApplicationSceneManifest</key>
@@ -71,6 +73,10 @@
 	</dict>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+	</array>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>

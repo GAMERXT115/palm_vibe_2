@@ -4,11 +4,13 @@
 
 list(APPEND FLUTTER_PLUGIN_LIST
   cloud_firestore
+  connectivity_plus
   desktop_drop
   desktop_webview_window
   firebase_auth
   firebase_core
   firebase_database
+  local_auth_windows
   local_notifier
   media_kit_libs_windows_video
   media_kit_video

@@ -2061,12 +2061,17 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   void _enterImmersive() {
     if (!PlatformEnv.isDesktop) {
+      SystemChrome.setPreferredOrientations(const [
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     }
   }
 
   void _exitImmersive() {
     if (!PlatformEnv.isDesktop) {
+      SystemChrome.setPreferredOrientations(const []);
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     }
   }
@@ -2187,7 +2192,9 @@ class _PlayerScreenState extends State<PlayerScreen>
   /// Back button / Esc: stop the video and leave.
   void _quit() {
     hub.stop();
-    Navigator.of(context).maybePop();
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    }
   }
 
   /// Back button / Esc: with the mini toggle on, keep playing in the mini
@@ -2200,7 +2207,9 @@ class _PlayerScreenState extends State<PlayerScreen>
       hub.routePopping = true;
       hub.isPlayerOpen = false;
       hub.refresh();
-      Navigator.of(context).maybePop();
+      if (Navigator.of(context).canPop()) {
+        Navigator.of(context).pop();
+      }
     } else {
       _quit();
     }
@@ -2279,9 +2288,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         ? (isPhone ? 174.0 : 186.0)
         : (isPhone ? 66.0 : 78.0);
     return Positioned(
-      top: PlatformEnv.isDesktop
-          ? 14
-          : MediaQuery.of(context).padding.top + 12,
+      top: PlatformEnv.isDesktop ? 14 : MediaQuery.of(context).padding.top + 12,
       right: rightOffset,
       child: AnimatedBuilder(
         animation: _fanAnim,
@@ -2687,12 +2694,15 @@ class _PlayerScreenState extends State<PlayerScreen>
               hub.flash('That is not a subtitle file',
                   icon: Icons.error_outline_rounded);
             },
-            child: Scaffold(
-              backgroundColor: Colors.black,
-              body: Column(children: [
-                if (!_fullscreen) _titleStrip(),
-                Expanded(child: _stage()),
-              ]),
+            child: PopScope(
+              canPop: false,
+              child: Scaffold(
+                backgroundColor: Colors.black,
+                body: Column(children: [
+                  if (!_fullscreen) _titleStrip(),
+                  Expanded(child: _stage()),
+                ]),
+              ),
             ),
           ),
         );
@@ -2760,8 +2770,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                 _lastTapAt = now;
                 _lastTapX = dx;
                 _singleTapTimer?.cancel();
-                _singleTapTimer =
-                    Timer(const Duration(milliseconds: 150), () {
+                _singleTapTimer = Timer(const Duration(milliseconds: 150), () {
                   if (mounted) _toggleControls();
                 });
               }
@@ -2773,9 +2782,14 @@ class _PlayerScreenState extends State<PlayerScreen>
             onLongPressEnd: (_) => _stopHold(),
             onLongPressCancel: _stopHold,
             onHorizontalDragStart: (d) {
+              if (_seeking || d.localPosition.dy > size.height - 110) {
+                _hDragTouch = false;
+                return;
+              }
               _hDragStartX = d.localPosition.dx;
               _hDragAccum = 0;
-              _hDragTouch = d.kind != PointerDeviceKind.mouse;
+              _hDragTouch = d.kind != PointerDeviceKind.mouse &&
+                  _hDragStartX > size.width * 0.65;
             },
             onHorizontalDragUpdate: (d) {
               if (!_hDragTouch) return;
@@ -2785,16 +2799,19 @@ class _PlayerScreenState extends State<PlayerScreen>
               if (!_hDragTouch) return;
               _hDragTouch = false;
               final vx = d.velocity.pixelsPerSecond.dx;
-              final fromRight = _hDragStartX > size.width * 0.55;
-              if (fromRight && (_hDragAccum < -45 || vx < -350)) {
+              if (_hDragAccum < -45 || vx < -350) {
                 _singleTapTimer?.cancel();
                 SocialService.instance.pinned.value = true;
                 SocialService.instance.panelOpen.value = true;
               }
             },
-            // click and drag up anywhere: the episode panel follows your finger immediately
-            onVerticalDragStart: (_) {
-              if (!_canDrawer) return;
+            // click and drag up anywhere above the seek bar: the episode panel follows your finger immediately
+            onVerticalDragStart: (d) {
+              if (!_canDrawer ||
+                  _seeking ||
+                  d.localPosition.dy > size.height - 105) {
+                return;
+              }
               _singleTapTimer?.cancel();
               _drawerDragging = true;
               _drawer.stop();
@@ -2885,24 +2902,6 @@ class _PlayerScreenState extends State<PlayerScreen>
                 ),
               ),
               _flashBubble(),
-              if (_holdSide != 0)
-                Positioned(
-                  top: PlatformEnv.isDesktop
-                      ? 22
-                      : MediaQuery.of(context).padding.top + 22,
-                  left: 0,
-                  right: 0,
-                  child: IgnorePointer(
-                    child: Center(
-                      child: _GlassPill(
-                        text: _holdSide > 0 ? '2x Speed' : '2x Rewind',
-                        icon: _holdSide > 0
-                            ? Icons.fast_forward_rounded
-                            : Icons.fast_rewind_rounded,
-                      ),
-                    ),
-                  ),
-                ),
               _drawerLayer(),
               _nextNotch(),
               _HudNotch(hub: hub),
@@ -3010,6 +3009,13 @@ class _PlayerScreenState extends State<PlayerScreen>
                 ]),
           ),
           _moreFan(),
+          if (!PlatformEnv.isDesktop &&
+              prefs.timeComments &&
+              hub.currentPath.isNotEmpty) ...[
+            const SizedBox(width: 10),
+            _topGlass(Icons.mode_comment_rounded, 'Comment at timestamp',
+                _seekUi.toggleComment),
+          ],
           const SizedBox(width: 10),
           _topGlass(Icons.content_cut_rounded, 'Clip (C)',
               () => openClipEditor(context)),
@@ -3191,6 +3197,7 @@ class _PlayerScreenState extends State<PlayerScreen>
               builder: (context, pos, _) => SeekBar(
                 ui: _seekUi,
                 previewUrl: _previewUrl(),
+                height: MediaQuery.of(context).size.width < 780 ? 48 : 36,
                 onCommentBlur: () => _mainFocus.requestFocus(),
                 position: pos,
                 duration: hub.duration,
@@ -3217,9 +3224,34 @@ class _PlayerScreenState extends State<PlayerScreen>
   // ------------------------------------------------------------ overlays
 
   Widget _flashBubble() {
-    if (_flashSide == 0) return const SizedBox.shrink();
-    final right = _flashSide > 0;
+    final holding = _holdSide != 0;
+    final side = holding ? _holdSide : _flashSide;
+    if (side == 0) return const SizedBox.shrink();
+    final right = side > 0;
     final secs = _flashSeconds;
+    final label =
+        holding ? (right ? '2x' : '-2x') : '${secs > 0 ? '+' : ''}${secs}s';
+    final glassCircle = ClipRRect(
+      borderRadius: BorderRadius.circular(70),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        child: Container(
+          width: 140,
+          height: 140,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: _glassGradient,
+            border: Border.all(color: _glassBorder, width: 1.4),
+          ),
+          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(right ? Icons.fast_forward_rounded : Icons.fast_rewind_rounded,
+                size: 44, color: Colors.white),
+            Text(label, style: bodyStyle(20, weight: FontWeight.w900)),
+          ]),
+        ),
+      ),
+    );
+
     return Positioned(
       top: 0,
       bottom: 0,
@@ -3227,41 +3259,25 @@ class _PlayerScreenState extends State<PlayerScreen>
       right: right ? 48 : null,
       child: IgnorePointer(
         child: Center(
-          child: TweenAnimationBuilder<double>(
-            key: ValueKey(_flashSerial),
-            tween: Tween(begin: 0.8, end: 1),
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutBack,
-            builder: (context, v, child) =>
-                Transform.scale(scale: v, child: child),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(70),
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                child: Container(
-                  width: 140,
-                  height: 140,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: _glassGradient,
-                    border: Border.all(color: _glassBorder, width: 1.4),
+          child: holding
+              ? AnimatedBuilder(
+                  animation: _bob,
+                  builder: (_, child) => Opacity(
+                    opacity:
+                        0.42 + 0.58 * Curves.easeInOut.transform(_bob.value),
+                    child: child,
                   ),
-                  child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                            right
-                                ? Icons.fast_forward_rounded
-                                : Icons.fast_rewind_rounded,
-                            size: 44,
-                            color: Colors.white),
-                        Text('${secs > 0 ? '+' : ''}${secs}s',
-                            style: bodyStyle(20, weight: FontWeight.w900)),
-                      ]),
+                  child: glassCircle,
+                )
+              : TweenAnimationBuilder<double>(
+                  key: ValueKey(_flashSerial),
+                  tween: Tween(begin: 0.8, end: 1),
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutBack,
+                  builder: (context, v, child) =>
+                      Transform.scale(scale: v, child: child),
+                  child: glassCircle,
                 ),
-              ),
-            ),
-          ),
         ),
       ),
     );
@@ -3805,33 +3821,35 @@ class _CommentBubbleLayerState extends State<CommentBubbleLayer>
                     right: isPhone ? 16 : 40,
                     bottom: baseBottom,
                   ),
-                child: AnimatedBuilder(
-                  animation: Listenable.merge([_in, _out]),
-                  builder: (context, _) {
-                    final t = _in.value;
-                    final o = _out.value;
-                    if (o >= 1) return const SizedBox.shrink();
-                    final drop = Curves.easeOutBack.transform(_seg(t, 0, 0.38));
-                    final pop = Curves.easeOutCubic.transform(_seg(t, 0, 0.3));
-                    // swings one way, then the other, settling down
-                    final angle = math.sin(t * math.pi * 9) *
-                        0.2 *
-                        math.pow(1 - _seg(t, 0.1, 1), 1.6);
-                    return Opacity(
-                      opacity: (pop * (1 - o)).clamp(0.0, 1.0).toDouble(),
-                      child: Transform.translate(
-                        offset: Offset(0, (1 - drop) * 240 + o * 70),
-                        child: Transform.rotate(
-                          angle: angle.toDouble(),
-                          child: Transform.scale(
-                              scale: 0.6 + 0.4 * pop, child: _bubble(c)),
+                  child: AnimatedBuilder(
+                    animation: Listenable.merge([_in, _out]),
+                    builder: (context, _) {
+                      final t = _in.value;
+                      final o = _out.value;
+                      if (o >= 1) return const SizedBox.shrink();
+                      final drop =
+                          Curves.easeOutBack.transform(_seg(t, 0, 0.38));
+                      final pop =
+                          Curves.easeOutCubic.transform(_seg(t, 0, 0.3));
+                      // swings one way, then the other, settling down
+                      final angle = math.sin(t * math.pi * 9) *
+                          0.2 *
+                          math.pow(1 - _seg(t, 0.1, 1), 1.6);
+                      return Opacity(
+                        opacity: (pop * (1 - o)).clamp(0.0, 1.0).toDouble(),
+                        child: Transform.translate(
+                          offset: Offset(0, (1 - drop) * 240 + o * 70),
+                          child: Transform.rotate(
+                            angle: angle.toDouble(),
+                            child: Transform.scale(
+                                scale: 0.6 + 0.4 * pop, child: _bubble(c)),
+                          ),
                         ),
-                      ),
-                    );
-                  },
+                      );
+                    },
+                  ),
                 ),
-              ),
-            );
+              );
             },
           ),
         ),
@@ -3881,13 +3899,15 @@ class _EpisodeDrawerState extends State<_EpisodeDrawer> {
     final isPhone = MediaQuery.of(context).size.width < 780;
     final hPad = isPhone ? 16.0 : 32.0;
     return ClipRRect(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(isPhone ? 22 : 30)),
+      borderRadius:
+          BorderRadius.vertical(top: Radius.circular(isPhone ? 22 : 30)),
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
         child: Container(
           // the same glass as the pause / seek buttons, drawn BEHIND the cards
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.vertical(top: Radius.circular(isPhone ? 22 : 30)),
+            borderRadius:
+                BorderRadius.vertical(top: Radius.circular(isPhone ? 22 : 30)),
             gradient: _glassGradient,
             border: Border.all(color: _glassBorder, width: 1.4),
           ),
@@ -3941,9 +3961,11 @@ class _EpisodeDrawerState extends State<_EpisodeDrawer> {
                 builder: (context, _) => ListView.separated(
                   controller: _scroll,
                   scrollDirection: Axis.horizontal,
-                  padding: EdgeInsets.fromLTRB(hPad, isPhone ? 4 : 6, hPad, isPhone ? 6 : 8),
+                  padding: EdgeInsets.fromLTRB(
+                      hPad, isPhone ? 4 : 6, hPad, isPhone ? 6 : 8),
                   itemCount: _view.episodes.length,
-                  separatorBuilder: (_, __) => SizedBox(width: isPhone ? 10 : _gap),
+                  separatorBuilder: (_, __) =>
+                      SizedBox(width: isPhone ? 10 : _gap),
                   itemBuilder: (_, i) => _card_(_view.episodes[i]),
                 ),
               ),
@@ -4060,8 +4082,13 @@ class SeekUi extends ChangeNotifier {
   Duration time = Duration.zero;
   int releaseSerial = 0;
   bool releasedZoomed = false;
+  int commentToggleSerial = 0;
 
   void push() => notifyListeners();
+  void toggleComment() {
+    commentToggleSerial++;
+    notifyListeners();
+  }
 }
 
 String _fmtDur(Duration d) {
@@ -4187,9 +4214,29 @@ class _SeekBarState extends State<SeekBar> {
       PlayerPrefs.instance.timeComments &&
       PlayerHub.instance.currentPath.isNotEmpty;
 
+  int _lastCommentToggle = 0;
+
+  void _onSeekUiChanged() {
+    final ui = widget.ui;
+    if (ui == null || ui.commentToggleSerial == _lastCommentToggle) return;
+    _lastCommentToggle = ui.commentToggleSerial;
+    if (_cOpen) {
+      _closeCard();
+    } else if (_commentsOn && _dragMs == null) {
+      final maxMs = widget.duration.inMilliseconds.toDouble();
+      final posMs = widget.position.inMilliseconds.toDouble();
+      final frac = maxMs > 0 ? (posMs / maxMs).clamp(0.0, 1.0) : 0.0;
+      _openCard(frac);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _cFocus.requestFocus();
+      });
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    widget.ui?.addListener(_onSeekUiChanged);
     _cFocus.addListener(() {
       PlayerHub.instance.commentTyping.value = _cFocus.hasFocus;
       if (!_cFocus.hasFocus) _scheduleCloseCard();
@@ -4198,6 +4245,7 @@ class _SeekBarState extends State<SeekBar> {
 
   @override
   void dispose() {
+    widget.ui?.removeListener(_onSeekUiChanged);
     _seekTimer?.cancel();
     _commitTimer?.cancel();
     _cCloseT?.cancel();
@@ -4458,7 +4506,8 @@ class _SeekBarState extends State<SeekBar> {
                       Container(height: 1, color: Colors.white24),
                       const SizedBox(height: 4),
                       ConstrainedBox(
-                        constraints: const BoxConstraints(maxHeight: 150),
+                        constraints: BoxConstraints(
+                            maxHeight: PlatformEnv.isDesktop ? 150 : 88),
                         child: ListView(
                           shrinkWrap: true,
                           padding: EdgeInsets.zero,
@@ -4484,16 +4533,19 @@ class _SeekBarState extends State<SeekBar> {
     }
     final origin = box.localToGlobal(Offset.zero, ancestor: ob);
     final screen = ob.size;
+    final cardW = math.min(_cardW, screen.width - 24);
+    final kbInset = MediaQuery.of(context).viewInsets.bottom;
     final gx = origin.dx + _cFrac * box.size.width;
-    final left = (gx - _cardW / 2)
-        .clamp(12.0, math.max(12.0, screen.width - _cardW - 12))
+    final left = (gx - cardW / 2)
+        .clamp(12.0, math.max(12.0, screen.width - cardW - 12))
         .toDouble();
-    // the card's bottom edge sits above the thumb and comment pins
-    final bottom = screen.height - (origin.dy + 24 + _trackArea / 2 - 42);
+    // the card's bottom edge sits above the thumb and comment pins (and above keyboard)
+    final baseBottom = screen.height - (origin.dy + 24 + _trackArea / 2 - 42);
+    final bottom = math.max(baseBottom, kbInset + 10);
     return Positioned(
       left: left,
       bottom: bottom,
-      width: _cardW,
+      width: cardW,
       child: MouseRegion(
         onEnter: (_) {
           _overCard = true;
@@ -5083,8 +5135,9 @@ class _SeekBarState extends State<SeekBar> {
       final x = frac * w;
       final dragging = _dragMs != null;
       final big = dragging || _hover;
-      const barH = 10.0;
-      const thumbR = 8.5;
+      final isTouch = !PlatformEnv.isDesktop;
+      final barH = isTouch ? 12.0 : 10.0;
+      final thumbR = isTouch ? 11.5 : 8.5;
       const activeColor = _accent;
       final burstId = _burstId;
 
@@ -5114,6 +5167,16 @@ class _SeekBarState extends State<SeekBar> {
               widget.onSeek(Duration(milliseconds: (hit.time * 1000).round()));
               if (PlayerPrefs.instance.timeComments) {
                 PlayerHub.instance.showCommentPop(hit);
+              }
+              return;
+            }
+            if (!PlatformEnv.isDesktop &&
+                _commentsOn &&
+                (trackLocal.dx - x).abs() <= thumbR + 10) {
+              if (_cOpen) {
+                _closeCard();
+              } else {
+                _openCard(frac);
               }
               return;
             }

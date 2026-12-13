@@ -17,7 +17,8 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
-import 'dart:ui' as ui show ImageFilter, PointerDeviceKind, instantiateImageCodec, ImageByteFormat;
+import 'dart:ui' as ui
+    show ImageFilter, PointerDeviceKind, instantiateImageCodec, ImageByteFormat;
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
@@ -44,7 +45,8 @@ import 'clips.dart'
         refreshActiveStories,
         storiesVersion;
 import 'login.dart' show SessionGate, ProfilePanelView;
-import 'miniplayer.dart' show miniPlayerHovering, miniPlayerCardRect, miniPlayerActive;
+import 'miniplayer.dart'
+    show miniPlayerHovering, miniPlayerCardRect, miniPlayerActive;
 import 'player.dart';
 import 'widgets.dart';
 
@@ -402,9 +404,8 @@ class ChatMsg {
         clip: j['clip'] is Map
             ? Map<String, dynamic>.from(j['clip'] as Map)
             : null,
-        replyTo: j['replyTo'] is Map
-            ? ReplyRef.fromJson(j['replyTo'] as Map)
-            : null,
+        replyTo:
+            j['replyTo'] is Map ? ReplyRef.fromJson(j['replyTo'] as Map) : null,
         reaction: '${j['reaction'] ?? ''}',
         deliveredAt: (j['deliveredAt'] as num?)?.toInt() ?? 0,
         readAt: (j['readAt'] as num?)?.toInt() ?? 0,
@@ -665,21 +666,25 @@ class SocialService extends ChangeNotifier {
     if (peer != null && !isInSameSessionWith(peer)) return;
     emojiBurst.value = (emoji: emoji.trim(), serial: ++_emojiSerial);
   }
+
   int _toastSerial = 0;
 
   void Function(Offset globalPos)? onProfileDragUpdate;
   VoidCallback? onProfileDragExit;
-  Future<void> Function(List<String> paths, Offset globalPos)? onProfileFileDrop;
+  Future<void> Function(List<String> paths, Offset globalPos)?
+      onProfileFileDrop;
   bool _nativeDropBound = false;
 
   void bindNativeDrop() {
     if (_nativeDropBound) return;
     _nativeDropBound = true;
-    const MethodChannel('palmvibe/native_file_drop').setMethodCallHandler((call) async {
+    const MethodChannel('palmvibe/native_file_drop')
+        .setMethodCallHandler((call) async {
       if (call.method != 'onFileDrop') return;
       final m = Map<String, dynamic>.from(call.arguments as Map);
       final phase = (m['phase'] as num?)?.toInt() ?? 0;
-      final pos = Offset((m['x'] as num?)?.toDouble() ?? 0, (m['y'] as num?)?.toDouble() ?? 0);
+      final pos = Offset(
+          (m['x'] as num?)?.toDouble() ?? 0, (m['y'] as num?)?.toDouble() ?? 0);
       final files = [for (final x in (m['files'] as List? ?? const [])) '$x'];
       if (phase == 0 || phase == 1) {
         onProfileDragUpdate?.call(pos);
@@ -1271,7 +1276,8 @@ class SocialService extends ChangeNotifier {
 
   Future<Uint8List?> fetchStickerUrl(String url) async {
     try {
-      final j = await _call('POST', '/api/social/stickers/fetch-url', body: {'url': url});
+      final j = await _call('POST', '/api/social/stickers/fetch-url',
+          body: {'url': url});
       final b64 = '${j['image'] ?? ''}';
       if (b64.isNotEmpty) return base64Decode(b64);
     } on SocialError catch (e) {
@@ -1323,7 +1329,8 @@ class SocialService extends ChangeNotifier {
 
   Future<void> favoriteSticker(String id) async {
     try {
-      final j = await _call('POST', '/api/social/stickers/favorite', body: {'id': id});
+      final j = await _call('POST', '/api/social/stickers/favorite',
+          body: {'id': id});
       if (j['sticker'] is Map) {
         final fav = SavedSticker.fromJson(j['sticker'] as Map);
         stickers = [fav, ...stickers.where((s) => s.id != fav.id)];
@@ -1353,7 +1360,8 @@ class SocialService extends ChangeNotifier {
 
   Future<Map<String, dynamic>?> fetchQrImportStatus(String token) async {
     try {
-      return await _call('GET', '/api/social/stickers/qr-status/${Uri.encodeComponent(token)}');
+      return await _call('GET',
+          '/api/social/stickers/qr-status/${Uri.encodeComponent(token)}');
     } catch (_) {
       return null;
     }
@@ -1907,7 +1915,8 @@ class SocialService extends ChangeNotifier {
     final hub = PlayerHub.instance;
     if (hub.isPlayerOpen && hub.hasMedia) {
       hub.flash(msg,
-          icon: error ? Icons.error_outline_rounded : Icons.check_circle_rounded);
+          icon:
+              error ? Icons.error_outline_rounded : Icons.check_circle_rounded);
       return;
     }
     statusToast.value = (text: msg, serial: ++_toastSerial, error: error);
@@ -2442,7 +2451,8 @@ class SocialAvatar extends StatelessWidget {
 
     final core = ClipRRect(borderRadius: radius, child: image);
     final framed = (showFrame && !rounded && !unknown && username.isNotEmpty)
-        ? ThemedAvatar(username: username, size: size, showBadge: showBadge, child: core)
+        ? ThemedAvatar(
+            username: username, size: size, showBadge: showBadge, child: core)
         : core;
 
     return SizedBox(
@@ -3168,7 +3178,8 @@ class _ChatPageState extends State<_ChatPage> {
     svc.chatReplyTrigger.addListener(_onReplyLatestFromFriend);
     _text.addListener(_onText);
     _scroll.addListener(_onScroll);
-    const MethodChannel('palmvibe/browser_drop').setMethodCallHandler((call) async {
+    const MethodChannel('palmvibe/browser_drop')
+        .setMethodCallHandler((call) async {
       if (call.method == 'onUrlDropped' && mounted) {
         var urlStr = '${call.arguments ?? ''}'.trim();
         urlStr = urlStr.replaceAll('&amp;', '&');
@@ -3560,9 +3571,8 @@ class _ChatPageState extends State<_ChatPage> {
           color: Colors.white.withAlpha(18),
           borderRadius: BorderRadius.circular(18),
           border: Border.all(
-            color: hasQuery
-                ? _accent.withAlpha(120)
-                : Colors.white.withAlpha(32),
+            color:
+                hasQuery ? _accent.withAlpha(120) : Colors.white.withAlpha(32),
           ),
         ),
         child: Row(
@@ -3666,10 +3676,12 @@ class _ChatPageState extends State<_ChatPage> {
             final n = f.name.toLowerCase();
             if (n.endsWith('.url')) {
               final rawTxt = await f.readAsString();
-              final m = RegExp(r'^URL=(.+)$', multiLine: true).firstMatch(rawTxt);
+              final m =
+                  RegExp(r'^URL=(.+)$', multiLine: true).firstMatch(rawTxt);
               var urlStr = m?.group(1)?.trim() ?? '';
               final parsed = Uri.tryParse(urlStr);
-              if (parsed != null && parsed.queryParameters.containsKey('imgurl')) {
+              if (parsed != null &&
+                  parsed.queryParameters.containsKey('imgurl')) {
                 urlStr = parsed.queryParameters['imgurl']!;
               }
               if (urlStr.isNotEmpty) {
@@ -3695,52 +3707,54 @@ class _ChatPageState extends State<_ChatPage> {
                                   child: CircularProgressIndicator(
                                       strokeWidth: 2.5, color: _accent)))
                           : ListView.builder(
-                        controller: _scroll,
-                        reverse: true,
-                        scrollCacheExtent: const ScrollCacheExtent.pixels(1400),
-                        padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
-                        itemCount: msgs.length + (peerTyping ? 1 : 0),
-                        itemBuilder: (_, i) {
-                          if (peerTyping && i == 0) {
-                            return const _TypingBubble();
-                          }
-                          final msgOffset = peerTyping ? i - 1 : i;
-                          final idx = msgs.length - 1 - msgOffset;
-                          final msg = msgs[idx];
-                          final key =
-                              _msgKeys.putIfAbsent(msg.id, () => GlobalKey());
-                          final isMatch = _msgMatches(
-                              msg, _searchQuery.trim().toLowerCase());
-                          final isActive = msg.id == activeMatchId ||
-                              msg.id == _flashMsgId;
-                          final bubble = Container(
-                            key: key,
-                            child: _Bubble(
-                              msg: msg,
-                              highlightQuery:
-                                  isMatch ? _searchQuery.trim() : '',
-                              activeHighlight: isActive,
-                              onReply: !locked
-                                  ? () => _replyToMessage(msg)
-                                  : null,
-                              onTapQuote: msg.replyTo != null
-                                  ? () => _jumpToMessageId(msg.replyTo!.id)
-                                  : null,
+                              controller: _scroll,
+                              reverse: true,
+                              scrollCacheExtent:
+                                  const ScrollCacheExtent.pixels(1400),
+                              padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+                              itemCount: msgs.length + (peerTyping ? 1 : 0),
+                              itemBuilder: (_, i) {
+                                if (peerTyping && i == 0) {
+                                  return const _TypingBubble();
+                                }
+                                final msgOffset = peerTyping ? i - 1 : i;
+                                final idx = msgs.length - 1 - msgOffset;
+                                final msg = msgs[idx];
+                                final key = _msgKeys.putIfAbsent(
+                                    msg.id, () => GlobalKey());
+                                final isMatch = _msgMatches(
+                                    msg, _searchQuery.trim().toLowerCase());
+                                final isActive = msg.id == activeMatchId ||
+                                    msg.id == _flashMsgId;
+                                final bubble = Container(
+                                  key: key,
+                                  child: _Bubble(
+                                    msg: msg,
+                                    highlightQuery:
+                                        isMatch ? _searchQuery.trim() : '',
+                                    activeHighlight: isActive,
+                                    onReply: !locked
+                                        ? () => _replyToMessage(msg)
+                                        : null,
+                                    onTapQuote: msg.replyTo != null
+                                        ? () =>
+                                            _jumpToMessageId(msg.replyTo!.id)
+                                        : null,
+                                  ),
+                                );
+                                final showDate = idx == 0 ||
+                                    !_sameDay(msgs[idx - 1].at, msg.at);
+                                if (!showDate) return bubble;
+                                return Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    _DateSeparator(
+                                        label: _dateSeparatorLabel(msg.at)),
+                                    bubble,
+                                  ],
+                                );
+                              },
                             ),
-                          );
-                          final showDate =
-                              idx == 0 || !_sameDay(msgs[idx - 1].at, msg.at);
-                          if (!showDate) return bubble;
-                          return Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              _DateSeparator(
-                                  label: _dateSeparatorLabel(msg.at)),
-                              bubble,
-                            ],
-                          );
-                        },
-                      ),
                     ),
                     Positioned(
                       left: 0,
@@ -3753,7 +3767,9 @@ class _ChatPageState extends State<_ChatPage> {
                           burstId: _scrollBurstId,
                           onTap: _scrollToBottom,
                           onBurstDone: () {
-                            if (mounted) setState(() => _scrollBursting = false);
+                            if (mounted) {
+                              setState(() => _scrollBursting = false);
+                            }
                           },
                         ),
                       ),
@@ -4056,8 +4072,8 @@ class _ChatPageState extends State<_ChatPage> {
                   'Replying to ${r.from}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: bodyStyle(11.5,
-                      weight: FontWeight.w800, color: _accent),
+                  style:
+                      bodyStyle(11.5, weight: FontWeight.w800, color: _accent),
                 ),
                 const SizedBox(height: 1),
                 Text(
@@ -4080,10 +4096,46 @@ class _ChatPageState extends State<_ChatPage> {
   }
 
   static const List<String> _kChatEmojis = [
-    '😂', '🤣', '😭', '😍', '🔥', '💀', '🤯', '😱', '👏', '❤️',
-    '💯', '👍', '👎', '🥳', '😎', '🤩', '😳', '🥺', '😤', '😡',
-    '🤔', '🙄', '😏', '😬', '👻', '🤡', '🙌', '🫶', '🙏', '🎉',
-    '✨', '🍿', '🎬', '⚡', '👀', '💔', '😅', '😴', '🤮', '🤝',
+    '😂',
+    '🤣',
+    '😭',
+    '😍',
+    '🔥',
+    '💀',
+    '🤯',
+    '😱',
+    '👏',
+    '❤️',
+    '💯',
+    '👍',
+    '👎',
+    '🥳',
+    '😎',
+    '🤩',
+    '😳',
+    '🥺',
+    '😤',
+    '😡',
+    '🤔',
+    '🙄',
+    '😏',
+    '😬',
+    '👻',
+    '🤡',
+    '🙌',
+    '🫶',
+    '🙏',
+    '🎉',
+    '✨',
+    '🍿',
+    '🎬',
+    '⚡',
+    '👀',
+    '💔',
+    '😅',
+    '😴',
+    '🤮',
+    '🤝',
   ];
 
   Timer? _emojiCdTimer;
@@ -4147,6 +4199,7 @@ class _ChatPageState extends State<_ChatPage> {
                   ),
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.only(right: 6),
                     physics: const BouncingScrollPhysics(
                       parent: AlwaysScrollableScrollPhysics(),
                     ),
@@ -4278,7 +4331,8 @@ class _ChatPageState extends State<_ChatPage> {
       _error = null;
     });
     svc.bumpRecentSticker(url);
-    final err = await svc.sendMessage(widget.user, stickerUrl: url, replyTo: reply);
+    final err =
+        await svc.sendMessage(widget.user, stickerUrl: url, replyTo: reply);
     if (!mounted) return;
     setState(() {
       _sending = false;
@@ -4324,7 +4378,8 @@ class _ChatPageState extends State<_ChatPage> {
               ),
               const SizedBox(height: 12),
               Container(
-                constraints: const BoxConstraints(maxWidth: 340, maxHeight: 340),
+                constraints:
+                    const BoxConstraints(maxWidth: 340, maxHeight: 340),
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
                   color: Colors.black.withAlpha(110),
@@ -4383,7 +4438,8 @@ class _ChatPageState extends State<_ChatPage> {
           color: Colors.black.withAlpha(85),
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
-            color: enabled ? _accent.withAlpha(150) : Colors.white.withAlpha(28),
+            color:
+                enabled ? _accent.withAlpha(150) : Colors.white.withAlpha(28),
             width: 1.3,
           ),
         ),
@@ -4518,9 +4574,12 @@ class _ChatPageState extends State<_ChatPage> {
       _qrToken = session.token;
     });
     _qrPollTimer?.cancel();
-    _qrPollTimer = Timer.periodic(const Duration(milliseconds: 1200), (_) async {
+    _qrPollTimer =
+        Timer.periodic(const Duration(milliseconds: 1200), (_) async {
       final tok = _qrToken;
-      if (!mounted || tok == null || _qrMode == 'idle' || _qrMode == 'done') return;
+      if (!mounted || tok == null || _qrMode == 'idle' || _qrMode == 'done') {
+        return;
+      }
       final st = await svc.fetchQrImportStatus(tok);
       if (!mounted || st == null || _qrToken != tok) return;
       final status = '${st['status'] ?? 'waiting'}';
@@ -4667,8 +4726,7 @@ class _ChatPageState extends State<_ChatPage> {
   }
 
   Widget _stickerTile(SavedSticker st, {required bool allowDelete}) {
-    final alreadyFav =
-        st.isSaved || svc.stickers.any((s) => s.id == st.id);
+    final alreadyFav = st.isSaved || svc.stickers.any((s) => s.id == st.id);
     final showStar = !allowDelete && !alreadyFav;
     return Stack(
       fit: StackFit.expand,
@@ -4866,114 +4924,128 @@ class _ChatPageState extends State<_ChatPage> {
                     : KeyedSubtree(
                         key: const ValueKey('sticker_grid_body'),
                         child: ScrollConfiguration(
-                behavior: ScrollConfiguration.of(context).copyWith(
-                  scrollbars: false,
-                  dragDevices: {
-                    ui.PointerDeviceKind.touch,
-                    ui.PointerDeviceKind.mouse,
-                    ui.PointerDeviceKind.trackpad,
-                    ui.PointerDeviceKind.stylus,
-                  },
-                ),
-                child: SingleChildScrollView(
-                  physics: const BouncingScrollPhysics(
-                    parent: AlwaysScrollableScrollPhysics(),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (recent.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 6),
-                          child: Text('RECENT (TAP ★ TO FAVORITE)',
-                              style: bodyStyle(9.5,
-                                      weight: FontWeight.w800,
-                                      color: Colors.white54)
-                                  .copyWith(letterSpacing: 1.1)),
-                        ),
-                      GridView.builder(
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        gridDelegate:
-                            const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 4,
-                          mainAxisSpacing: 8,
-                          crossAxisSpacing: 8,
-                        ),
-                        itemCount: recent.length + 1,
-                        itemBuilder: (_, i) {
-                          if (i == 0) {
-                            return MouseRegion(
-                              cursor: SystemMouseCursors.click,
-                              child: GestureDetector(
-                                onTap: _makingSticker ? null : _pickNewSticker,
-                                child: Container(
-                                  decoration: BoxDecoration(
-                                    color: _accent.withAlpha(35),
-                                    borderRadius: BorderRadius.circular(14),
-                                    border: Border.all(
-                                        color: _accent.withAlpha(140)),
+                          behavior: ScrollConfiguration.of(context).copyWith(
+                            scrollbars: false,
+                            dragDevices: {
+                              ui.PointerDeviceKind.touch,
+                              ui.PointerDeviceKind.mouse,
+                              ui.PointerDeviceKind.trackpad,
+                              ui.PointerDeviceKind.stylus,
+                            },
+                          ),
+                          child: SingleChildScrollView(
+                            physics: const BouncingScrollPhysics(
+                              parent: AlwaysScrollableScrollPhysics(),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                if (recent.isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 6),
+                                    child: Text('RECENT (TAP ★ TO FAVORITE)',
+                                        style: bodyStyle(9.5,
+                                                weight: FontWeight.w800,
+                                                color: Colors.white54)
+                                            .copyWith(letterSpacing: 1.1)),
                                   ),
-                                  child: Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      const Icon(Icons.add_rounded,
-                                          size: 22, color: Colors.white),
-                                      const SizedBox(height: 2),
-                                      Text('New',
-                                          style: bodyStyle(10.5,
-                                              weight: FontWeight.w800)),
-                                    ],
+                                GridView.builder(
+                                  shrinkWrap: true,
+                                  physics: const NeverScrollableScrollPhysics(),
+                                  gridDelegate:
+                                      const SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: 4,
+                                    mainAxisSpacing: 8,
+                                    crossAxisSpacing: 8,
                                   ),
+                                  itemCount: recent.length + 1,
+                                  itemBuilder: (_, i) {
+                                    if (i == 0) {
+                                      return MouseRegion(
+                                        cursor: SystemMouseCursors.click,
+                                        child: GestureDetector(
+                                          onTap: _makingSticker
+                                              ? null
+                                              : _pickNewSticker,
+                                          child: Container(
+                                            decoration: BoxDecoration(
+                                              color: _accent.withAlpha(35),
+                                              borderRadius:
+                                                  BorderRadius.circular(14),
+                                              border: Border.all(
+                                                  color:
+                                                      _accent.withAlpha(140)),
+                                            ),
+                                            child: Column(
+                                              mainAxisAlignment:
+                                                  MainAxisAlignment.center,
+                                              children: [
+                                                const Icon(Icons.add_rounded,
+                                                    size: 22,
+                                                    color: Colors.white),
+                                                const SizedBox(height: 2),
+                                                Text('New',
+                                                    style: bodyStyle(10.5,
+                                                        weight:
+                                                            FontWeight.w800)),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                    return _stickerTile(recent[i - 1],
+                                        allowDelete: false);
+                                  },
                                 ),
-                              ),
-                            );
-                          }
-                          return _stickerTile(recent[i - 1], allowDelete: false);
-                        },
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 10),
-                        child: Divider(
-                            height: 1,
-                            thickness: 1,
-                            color: Colors.white.withAlpha(28)),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 6),
-                        child: Text('FAVORITES (${svc.stickers.length})',
-                            style: bodyStyle(9.5,
-                                    weight: FontWeight.w800,
-                                    color: Colors.white54)
-                                .copyWith(letterSpacing: 1.1)),
-                      ),
-                      if (svc.stickers.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          child: Center(
-                            child: Text(
-                                'No favorite stickers yet. Tap ★ on a recent one!',
-                                style: bodyStyle(11.5, color: Colors.white38)),
+                                Padding(
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 10),
+                                  child: Divider(
+                                      height: 1,
+                                      thickness: 1,
+                                      color: Colors.white.withAlpha(28)),
+                                ),
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 6),
+                                  child: Text(
+                                      'FAVORITES (${svc.stickers.length})',
+                                      style: bodyStyle(9.5,
+                                              weight: FontWeight.w800,
+                                              color: Colors.white54)
+                                          .copyWith(letterSpacing: 1.1)),
+                                ),
+                                if (svc.stickers.isEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        vertical: 12),
+                                    child: Center(
+                                      child: Text(
+                                          'No favorite stickers yet. Tap ★ on a recent one!',
+                                          style: bodyStyle(11.5,
+                                              color: Colors.white38)),
+                                    ),
+                                  )
+                                else
+                                  GridView.builder(
+                                    shrinkWrap: true,
+                                    physics:
+                                        const NeverScrollableScrollPhysics(),
+                                    gridDelegate:
+                                        const SliverGridDelegateWithFixedCrossAxisCount(
+                                      crossAxisCount: 4,
+                                      mainAxisSpacing: 8,
+                                      crossAxisSpacing: 8,
+                                    ),
+                                    itemCount: svc.stickers.length,
+                                    itemBuilder: (_, i) => _stickerTile(
+                                        svc.stickers[i],
+                                        allowDelete: true),
+                                  ),
+                              ],
+                            ),
                           ),
-                        )
-                      else
-                        GridView.builder(
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          gridDelegate:
-                              const SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: 4,
-                            mainAxisSpacing: 8,
-                            crossAxisSpacing: 8,
-                          ),
-                          itemCount: svc.stickers.length,
-                          itemBuilder: (_, i) =>
-                              _stickerTile(svc.stickers[i], allowDelete: true),
                         ),
-                    ],
-                  ),
-                ),
-                      ),
                       ),
               ),
             ),
@@ -5092,8 +5164,7 @@ class _ChatPageState extends State<_ChatPage> {
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       color: Colors.greenAccent.withAlpha(36),
-                      border: Border.all(
-                          color: Colors.greenAccent, width: 2.5),
+                      border: Border.all(color: Colors.greenAccent, width: 2.5),
                     ),
                     child: const Icon(
                       Icons.check_rounded,
@@ -5502,8 +5573,9 @@ class _BubbleState extends State<_Bubble> {
                       ? SystemMouseCursors.click
                       : MouseCursor.defer,
                   child: Column(
-                    crossAxisAlignment:
-                        mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+                    crossAxisAlignment: mine
+                        ? CrossAxisAlignment.end
+                        : CrossAxisAlignment.start,
                     children: [
                       if (msg.replyTo != null)
                         GestureDetector(
@@ -5553,13 +5625,15 @@ class _BubbleState extends State<_Bubble> {
               ),
             if (hasSticker)
               GestureDetector(
-                onTap: () => SocialService.instance.viewing.value = msg.stickerUrl,
+                onTap: () =>
+                    SocialService.instance.viewing.value = msg.stickerUrl,
                 onDoubleTap: widget.onReply,
                 child: MouseRegion(
                   cursor: SystemMouseCursors.click,
                   child: Column(
-                    crossAxisAlignment:
-                        mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+                    crossAxisAlignment: mine
+                        ? CrossAxisAlignment.end
+                        : CrossAxisAlignment.start,
                     children: [
                       if (msg.replyTo != null)
                         GestureDetector(
@@ -5760,9 +5834,7 @@ class _BubbleState extends State<_Bubble> {
                                     overflow: TextOverflow.ellipsis,
                                     style: bodyStyle(11,
                                         weight: FontWeight.w800,
-                                        color: mine
-                                            ? Colors.white
-                                            : _accent),
+                                        color: mine ? Colors.white : _accent),
                                   ),
                                   Text(
                                     msg.replyTo!.summary,
@@ -5893,9 +5965,11 @@ class _PanelBodyState extends State<_PanelBody> {
           Expanded(
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: user!.unknown ? null : () => svc.openProfile(user.username),
+              onTap:
+                  user!.unknown ? null : () => svc.openProfile(user.username),
               child: MouseRegion(
-                cursor: user.unknown ? MouseCursor.defer : SystemMouseCursors.click,
+                cursor:
+                    user.unknown ? MouseCursor.defer : SystemMouseCursors.click,
                 child: Row(children: [
                   const SizedBox(width: 4),
                   StoryAvatar(
@@ -5917,7 +5991,8 @@ class _PanelBodyState extends State<_PanelBody> {
                         ),
                         if (!user.unknown) ...[
                           const SizedBox(width: 6),
-                          _UserTitleBadge(username: user.username, fontSize: 9.5),
+                          _UserTitleBadge(
+                              username: user.username, fontSize: 9.5),
                         ],
                       ],
                     ),
@@ -5930,7 +6005,9 @@ class _PanelBodyState extends State<_PanelBody> {
           Expanded(
             child: Text(
               inProfile
-                  ? (prof.toLowerCase() == svc.me.toLowerCase() ? 'My Profile' : prof)
+                  ? (prof.toLowerCase() == svc.me.toLowerCase()
+                      ? 'My Profile'
+                      : prof)
                   : (_inviting ? 'Invite friends' : 'Friends & Chat'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -6075,10 +6152,15 @@ class _PanelBodyState extends State<_PanelBody> {
           Expanded(
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: (s != null && !s.hostUnknown) ? () => svc.openProfile(s.host) : null,
+              onTap: (s != null && !s.hostUnknown)
+                  ? () => svc.openProfile(s.host)
+                  : null,
               child: MouseRegion(
-                cursor: (s != null && !s.hostUnknown) ? SystemMouseCursors.click : MouseCursor.defer,
-                child: Text('Watching together with ${s?.hostName ?? 'a friend'}',
+                cursor: (s != null && !s.hostUnknown)
+                    ? SystemMouseCursors.click
+                    : MouseCursor.defer,
+                child: Text(
+                    'Watching together with ${s?.hostName ?? 'a friend'}',
                     style: bodyStyle(12.5, weight: FontWeight.w700)),
               ),
             ),
@@ -6534,7 +6616,8 @@ class _FriendsPageState extends State<_FriendsPage> {
         GestureDetector(
           onTap: onTap,
           child: MouseRegion(
-            cursor: onTap == null ? MouseCursor.defer : SystemMouseCursors.click,
+            cursor:
+                onTap == null ? MouseCursor.defer : SystemMouseCursors.click,
             child: StoryAvatar(
                 username: username, unknown: unknown, size: 38, online: online),
           ),
@@ -7029,7 +7112,8 @@ class _NoteContentState extends State<_NoteContent> {
                   fillColor: Colors.white.withAlpha(24),
                   hintText: 'Type a reply...',
                   hintStyle: bodyStyle(12.5, color: Colors.white38),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   enabledBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                     borderSide: BorderSide(color: Colors.white.withAlpha(45)),
@@ -7043,7 +7127,8 @@ class _NoteContentState extends State<_NoteContent> {
             ),
           ),
           const SizedBox(width: 8),
-          _SBtn(_sending ? '...' : 'Reply', _sending ? null : _sendReply, filled: true),
+          _SBtn(_sending ? '...' : 'Reply', _sending ? null : _sendReply,
+              filled: true),
           const SizedBox(width: 4),
           _Icon(Icons.close_rounded, () => svc.dismissNote(note), size: 18),
         ];
@@ -7224,7 +7309,9 @@ class _NoteLayerState extends State<_NoteLayer>
         final hub = PlayerHub.instance;
         final screenW = MediaQuery.of(context).size.width;
         final isPhone = screenW < 780;
-        final top = (hub.isPlayerOpen && hub.hasMedia) || svc.panelOpen.value || isPhone;
+        final top = (hub.isPlayerOpen && hub.hasMedia) ||
+            svc.panelOpen.value ||
+            isPhone;
         final bubbleW = isPhone ? (screenW - 24).clamp(280.0, 470.0) : 470.0;
         final content = _NoteContent(note: note, timer: _timer);
 
@@ -7302,7 +7389,9 @@ class _SocialOverlayState extends State<SocialOverlay> {
       onDragExited: (_) => svc.onProfileDragExit?.call(),
       onDragDone: (d) async {
         final fn = svc.onProfileFileDrop;
-        if (fn != null) await fn([for (final f in d.files) f.path], d.globalPosition);
+        if (fn != null) {
+          await fn([for (final f in d.files) f.path], d.globalPosition);
+        }
       },
       child: Overlay(initialEntries: [_entry]),
     );
@@ -7433,8 +7522,13 @@ class _SocialLayerState extends State<_SocialLayer>
     if (!mounted || !svc.panelOpen.value) return;
     if (_panel || _icon || svc.pinned.value) return;
     if (svc.holdOpen.value) return; // the file picker is open
-    if (svc.composerFocused.value || svc.viewing.value != null || clipViewerOpen.value) return;
-    if (svc.mutePromptUser.value != null || svc.deletePromptUser.value != null) {
+    if (svc.composerFocused.value ||
+        svc.viewing.value != null ||
+        clipViewerOpen.value) {
+      return;
+    }
+    if (svc.mutePromptUser.value != null ||
+        svc.deletePromptUser.value != null) {
       return;
     }
     svc.panelOpen.value = false;
@@ -7446,374 +7540,392 @@ class _SocialLayerState extends State<_SocialLayer>
     return ValueListenableBuilder<bool>(
       valueListenable: sceneZoomOpen,
       builder: (context, zoomed, _) => ValueListenableBuilder<bool>(
-        valueListenable: miniPlayerHovering,
-        builder: (context, overMini, _) {
-        final open = svc.panelOpen.value;
-        final blocked = zoomed || overMini;
-        final iconShown = (_showIcon || _reconnectingInPlayer) && !open && !blocked;
-        final viewing = svc.viewing.value;
+          valueListenable: miniPlayerHovering,
+          builder: (context, overMini, _) {
+            final open = svc.panelOpen.value;
+            final blocked = zoomed || overMini;
+            final iconShown =
+                (_showIcon || _reconnectingInPlayer) && !open && !blocked;
+            final viewing = svc.viewing.value;
 
-        return Material(
-          type: MaterialType.transparency,
-          child: Stack(children: [
-            // invisible strip on the right edge (desktop / wide screens only)
-            if (!blocked && MediaQuery.of(context).size.width >= 780)
-              Positioned(
-                right: 0,
-                top: 96,
-                bottom: 0,
-                width: 90,
-                child: MouseRegion(
-                  opaque: false,
-                  onEnter: (_) {
-                    _edge = true;
-                    _revealIcon();
-                  },
-                  onExit: (_) {
-                    _edge = false;
-                    _scheduleHide();
-                  },
-                ),
-              ),
+            return Material(
+              type: MaterialType.transparency,
+              child: Stack(children: [
+                // invisible strip on the right edge (desktop / wide screens only)
+                if (!blocked && MediaQuery.of(context).size.width >= 780)
+                  Positioned(
+                    right: 0,
+                    top: 96,
+                    bottom: 0,
+                    width: 90,
+                    child: MouseRegion(
+                      opaque: false,
+                      onEnter: (_) {
+                        _edge = true;
+                        _revealIcon();
+                      },
+                      onExit: (_) {
+                        _edge = false;
+                        _scheduleHide();
+                      },
+                    ),
+                  ),
 
-            // the round icon (shifts above/below miniplayer if docked on the right)
-            Builder(builder: (context) {
-              final screen = MediaQuery.of(context).size;
-              double topPos = (screen.height - 58) / 2;
-              if (miniPlayerActive) {
-                final mini = miniPlayerCardRect(context);
-                if (mini.right > screen.width - 140) {
-                  final miniCenterY = mini.top + mini.height / 2;
-                  if (miniCenterY > screen.height / 2) {
-                    topPos = math.max(96.0, mini.top - 74);
-                  } else {
-                    topPos = math.min(screen.height - 74, mini.bottom + 16);
+                // the round icon (shifts above/below miniplayer if docked on the right)
+                Builder(builder: (context) {
+                  final screen = MediaQuery.of(context).size;
+                  double topPos = (screen.height - 58) / 2;
+                  if (miniPlayerActive) {
+                    final mini = miniPlayerCardRect(context);
+                    if (mini.right > screen.width - 140) {
+                      final miniCenterY = mini.top + mini.height / 2;
+                      if (miniCenterY > screen.height / 2) {
+                        topPos = math.max(96.0, mini.top - 74);
+                      } else {
+                        topPos = math.min(screen.height - 74, mini.bottom + 16);
+                      }
+                    }
                   }
-                }
-              }
-              return AnimatedPositioned(
-                duration: const Duration(milliseconds: 260),
-                curve: Curves.easeOutCubic,
-                right: 14,
-                top: topPos,
-                child: Padding(
-                  padding: EdgeInsets.zero,
-                  child: IgnorePointer(
-                    ignoring: !iconShown,
-                    child: AnimatedSlide(
-                      offset: iconShown ? Offset.zero : const Offset(1.8, 0),
-                      duration: const Duration(milliseconds: 280),
-                      curve: Curves.easeOutBack,
-                      child: AnimatedOpacity(
-                        opacity: iconShown ? 1 : 0,
-                        duration: const Duration(milliseconds: 180),
-                        child: MouseRegion(
-                          onEnter: (_) {
-                            _icon = true;
-                            _revealIcon();
-                            _closeT?.cancel();
-                            svc.panelOpen.value = true;
-                          },
-                          onExit: (_) {
-                            _icon = false;
-                            _scheduleHide();
-                            _scheduleClose();
-                          },
+                  return AnimatedPositioned(
+                    duration: const Duration(milliseconds: 260),
+                    curve: Curves.easeOutCubic,
+                    right: 14,
+                    top: topPos,
+                    child: Padding(
+                      padding: EdgeInsets.zero,
+                      child: IgnorePointer(
+                        ignoring: !iconShown,
+                        child: AnimatedSlide(
+                          offset:
+                              iconShown ? Offset.zero : const Offset(1.8, 0),
+                          duration: const Duration(milliseconds: 280),
+                          curve: Curves.easeOutBack,
+                          child: AnimatedOpacity(
+                            opacity: iconShown ? 1 : 0,
+                            duration: const Duration(milliseconds: 180),
+                            child: MouseRegion(
+                              onEnter: (_) {
+                                _icon = true;
+                                _revealIcon();
+                                _closeT?.cancel();
+                                svc.panelOpen.value = true;
+                              },
+                              onExit: (_) {
+                                _icon = false;
+                                _scheduleHide();
+                                _scheduleClose();
+                              },
+                              child: ListenableBuilder(
+                                listenable: PlayerHub.instance,
+                                builder: (context, _) {
+                                  final hub = PlayerHub.instance;
+                                  final inPlayer =
+                                      hub.isPlayerOpen && hub.hasMedia;
+                                  if (inPlayer) {
+                                    return GlassCircle(
+                                      size: 58,
+                                      onTap: () => svc.panelOpen.value = true,
+                                      child: _reconnectingInPlayer
+                                          ? const SizedBox(
+                                              width: 24,
+                                              height: 24,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2.5,
+                                                color: Colors.white,
+                                              ),
+                                            )
+                                          : const Icon(
+                                              Icons.chevron_left_rounded,
+                                              size: 36,
+                                              color: Colors.white),
+                                    );
+                                  }
+                                  return MouseRegion(
+                                    cursor: SystemMouseCursors.click,
+                                    child: GestureDetector(
+                                      onTap: () => svc.panelOpen.value = true,
+                                      child: ClipOval(
+                                        child: BackdropFilter(
+                                          filter: ui.ImageFilter.blur(
+                                              sigmaX: _panelBlur,
+                                              sigmaY: _panelBlur),
+                                          child: Container(
+                                            width: 58,
+                                            height: 58,
+                                            decoration: BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              color: _panelBase.withAlpha(215),
+                                              border: Border.all(
+                                                color: _accent.withAlpha(80),
+                                                width: 1.2,
+                                              ),
+                                            ),
+                                            child: const Center(
+                                              child: Icon(
+                                                  Icons.chevron_left_rounded,
+                                                  size: 36,
+                                                  color: Colors.white),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+
+                // bottom-right floating chat bubble for mobile (portrait & landscape), always hidden in player
+                if ((!PlatformEnv.isDesktop ||
+                        MediaQuery.of(context).size.shortestSide < 600) &&
+                    !open &&
+                    !blocked &&
+                    !PlayerHub.instance.isPlayerOpen)
+                  Positioned(
+                    right: 18,
+                    bottom: MediaQuery.of(context).padding.bottom + 18,
+                    child: ListenableBuilder(
+                      listenable: svc,
+                      builder: (context, _) {
+                        final unread = svc.conversations
+                                .fold<int>(0, (s, c) => s + c.unread) +
+                            svc.incoming.length;
+                        return MouseRegion(
+                          cursor: SystemMouseCursors.click,
+                          child: GestureDetector(
+                            onTap: () {
+                              svc.pinned.value = true;
+                              svc.panelOpen.value = true;
+                            },
+                            child: Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                ClipOval(
+                                  child: BackdropFilter(
+                                    filter: ui.ImageFilter.blur(
+                                        sigmaX: _panelBlur, sigmaY: _panelBlur),
+                                    child: Container(
+                                      width: 56,
+                                      height: 56,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: _panelBase.withAlpha(220),
+                                        gradient: _glass,
+                                        border: Border.all(
+                                          color: unread > 0
+                                              ? _accent
+                                              : _accent.withAlpha(110),
+                                          width: 1.4,
+                                        ),
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: Colors.black.withAlpha(130),
+                                            blurRadius: 16,
+                                            offset: const Offset(0, 6),
+                                          ),
+                                          BoxShadow(
+                                            color: _accent.withAlpha(55),
+                                            blurRadius: 18,
+                                          ),
+                                        ],
+                                      ),
+                                      child: const Center(
+                                        child: Icon(
+                                          Icons.forum_rounded,
+                                          size: 25,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                if (unread > 0)
+                                  Positioned(
+                                    right: -2,
+                                    top: -2,
+                                    child: Container(
+                                      constraints:
+                                          const BoxConstraints(minWidth: 20),
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 6, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: _accent,
+                                        borderRadius:
+                                            BorderRadius.circular(999),
+                                        border: Border.all(
+                                            color: _panelBase, width: 1.5),
+                                      ),
+                                      child: Text(
+                                        '$unread',
+                                        textAlign: TextAlign.center,
+                                        style: bodyStyle(10.5,
+                                            weight: FontWeight.w800,
+                                            color: Colors.white),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+
+                // the panel
+                Positioned(
+                  top: MediaQuery.of(context).padding.top + 12,
+                  right: math.max(
+                    MediaQuery.of(context).padding.right + 8,
+                    MediaQuery.of(context).size.width < 460 ? 8.0 : 12.0,
+                  ),
+                  bottom: MediaQuery.of(context).padding.bottom + 12,
+                  width: math.min(
+                    SocialPanel.width,
+                    MediaQuery.of(context).size.width -
+                        MediaQuery.of(context).padding.horizontal -
+                        16,
+                  ),
+                  child: AnimatedBuilder(
+                    animation: _panelC,
+                    builder: (context, child) {
+                      final v = _panelC.value;
+                      if (v <= 0.001) return const SizedBox.shrink();
+                      final s = _slide.value;
+                      return Transform.translate(
+                        offset: Offset((1 - s) * (SocialPanel.width + 40), 0),
+                        child: Opacity(
+                            opacity: v.clamp(0.0, 1.0).toDouble(),
+                            child: child),
+                      );
+                    },
+                    child: MouseRegion(
+                      onEnter: (_) {
+                        _panel = true;
+                        _closeT?.cancel();
+                      },
+                      onExit: (_) {
+                        _panel = false;
+                        _scheduleClose();
+                      },
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(30),
+                        child: BackdropFilter(
+                          filter: ui.ImageFilter.blur(
+                              sigmaX: _panelBlur, sigmaY: _panelBlur),
+                          // Home: the dark purple panel. Full player open: the same
+                          // frosted glass as the pause / seek buttons and the episode
+                          // drawer, so it blends with the rest of the player UI.
                           child: ListenableBuilder(
                             listenable: PlayerHub.instance,
-                            builder: (context, _) {
+                            builder: (context, child) {
                               final hub = PlayerHub.instance;
                               final inPlayer = hub.isPlayerOpen && hub.hasMedia;
-                              if (inPlayer) {
-                                return GlassCircle(
-                                  size: 58,
-                                  onTap: () => svc.panelOpen.value = true,
-                                  child: _reconnectingInPlayer
-                                      ? const SizedBox(
-                                          width: 24,
-                                          height: 24,
+                              return AnimatedContainer(
+                                duration: const Duration(milliseconds: 320),
+                                curve: Curves.easeOutCubic,
+                                decoration: BoxDecoration(
+                                  color: inPlayer
+                                      ? Colors.transparent
+                                      : _panelBase.withAlpha(215),
+                                  gradient: inPlayer ? _glass : null,
+                                  borderRadius: BorderRadius.circular(30),
+                                  border: Border.all(
+                                    color: inPlayer
+                                        ? Colors.white.withAlpha(90)
+                                        : _accent.withAlpha(80),
+                                    width: inPlayer ? 1.4 : 1.2,
+                                  ),
+                                ),
+                                child: child,
+                              );
+                            },
+                            child: _reconnectingInPlayer
+                                ? Center(
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const SizedBox(
+                                          width: 28,
+                                          height: 28,
                                           child: CircularProgressIndicator(
                                             strokeWidth: 2.5,
                                             color: Colors.white,
                                           ),
-                                        )
-                                      : const Icon(Icons.chevron_left_rounded,
-                                          size: 36, color: Colors.white),
-                                );
-                              }
-                              return MouseRegion(
-                                cursor: SystemMouseCursors.click,
-                                child: GestureDetector(
-                                  onTap: () => svc.panelOpen.value = true,
-                                  child: ClipOval(
-                                    child: BackdropFilter(
-                                      filter: ui.ImageFilter.blur(
-                                          sigmaX: _panelBlur,
-                                          sigmaY: _panelBlur),
-                                      child: Container(
-                                        width: 58,
-                                        height: 58,
-                                        decoration: BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          color: _panelBase.withAlpha(215),
-                                          border: Border.all(
-                                            color: _accent.withAlpha(80),
-                                            width: 1.2,
-                                          ),
                                         ),
-                                        child: const Center(
-                                          child: Icon(
-                                              Icons.chevron_left_rounded,
-                                              size: 36,
-                                              color: Colors.white),
+                                        const SizedBox(height: 12),
+                                        Text(
+                                          'Reconnecting...',
+                                          style: bodyStyle(14,
+                                              weight: FontWeight.w700,
+                                              color: Colors.white70),
                                         ),
-                                      ),
+                                      ],
                                     ),
-                                  ),
-                                ),
-                              );
-                            },
+                                  )
+                                : const _PanelBody(),
                           ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              );
-            }),
 
-            // bottom-right floating chat bubble for phones / narrow screens (< 780px), hidden inside full player
-            if (MediaQuery.of(context).size.width < 780 &&
-                !open &&
-                !blocked &&
-                !(PlayerHub.instance.isPlayerOpen && PlayerHub.instance.hasMedia))
-              Positioned(
-                right: 18,
-                bottom: MediaQuery.of(context).padding.bottom + 18,
-                child: ListenableBuilder(
-                  listenable: svc,
-                  builder: (context, _) {
-                    final unread = svc.conversations.fold<int>(0, (s, c) => s + c.unread) +
-                        svc.incoming.length;
-                    return MouseRegion(
-                      cursor: SystemMouseCursors.click,
-                      child: GestureDetector(
-                        onTap: () {
-                          svc.pinned.value = true;
-                          svc.panelOpen.value = true;
-                        },
-                        child: Stack(
-                          clipBehavior: Clip.none,
-                          children: [
-                            ClipOval(
-                              child: BackdropFilter(
-                                filter: ui.ImageFilter.blur(
-                                    sigmaX: _panelBlur, sigmaY: _panelBlur),
-                                child: Container(
-                                  width: 56,
-                                  height: 56,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: _panelBase.withAlpha(220),
-                                    gradient: _glass,
-                                    border: Border.all(
-                                      color: unread > 0
-                                          ? _accent
-                                          : _accent.withAlpha(110),
-                                      width: 1.4,
-                                    ),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: Colors.black.withAlpha(130),
-                                        blurRadius: 16,
-                                        offset: const Offset(0, 6),
-                                      ),
-                                      BoxShadow(
-                                        color: _accent.withAlpha(55),
-                                        blurRadius: 18,
-                                      ),
-                                    ],
-                                  ),
-                                  child: const Center(
-                                    child: Icon(
-                                      Icons.forum_rounded,
-                                      size: 25,
-                                      color: Colors.white,
-                                    ),
-                                  ),
+                // floating multi-size emoji reactions across the player
+                const Positioned.fill(child: _EmojiBurstLayer()),
+
+                // timestamp comment bubbles: drawn above the right panel so it never hides them
+                CommentBubbleLayer(hub: PlayerHub.instance),
+
+                // notification cards
+                const Positioned.fill(child: _NoteLayer()),
+
+                // glass status toast pill (replaces bottom SnackBar)
+                const Positioned.fill(child: _SocialToastLayer()),
+
+                // mute duration modal & delete confirmation modal
+                const Positioned.fill(child: _ChatActionModals()),
+
+                // full size picture viewer
+                if (viewing != null)
+                  Positioned.fill(
+                    child: GestureDetector(
+                      onTap: () => svc.viewing.value = null,
+                      child: ColoredBox(
+                        color: Colors.black.withAlpha(225),
+                        child: Stack(children: [
+                          Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(40),
+                              child: InteractiveViewer(
+                                child: Image.network(
+                                  _mediaUrl(viewing),
+                                  headers: Api.instance.headers,
+                                  fit: BoxFit.contain,
                                 ),
                               ),
                             ),
-                            if (unread > 0)
-                              Positioned(
-                                right: -2,
-                                top: -2,
-                                child: Container(
-                                  constraints: const BoxConstraints(minWidth: 20),
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 6, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: _accent,
-                                    borderRadius: BorderRadius.circular(999),
-                                    border: Border.all(
-                                        color: _panelBase, width: 1.5),
-                                  ),
-                                  child: Text(
-                                    '$unread',
-                                    textAlign: TextAlign.center,
-                                    style: bodyStyle(10.5,
-                                        weight: FontWeight.w800,
-                                        color: Colors.white),
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-
-            // the panel
-            Positioned(
-              top: MediaQuery.of(context).padding.top + 12,
-              right: MediaQuery.of(context).size.width < 460 ? 8 : 12,
-              bottom: MediaQuery.of(context).padding.bottom + 12,
-              width: math.min(SocialPanel.width, MediaQuery.of(context).size.width - 16),
-              child: AnimatedBuilder(
-                animation: _panelC,
-                builder: (context, child) {
-                  final v = _panelC.value;
-                  if (v <= 0.001) return const SizedBox.shrink();
-                  final s = _slide.value;
-                  return Transform.translate(
-                    offset: Offset((1 - s) * (SocialPanel.width + 40), 0),
-                    child: Opacity(
-                        opacity: v.clamp(0.0, 1.0).toDouble(), child: child),
-                  );
-                },
-                child: MouseRegion(
-                  onEnter: (_) {
-                    _panel = true;
-                    _closeT?.cancel();
-                  },
-                  onExit: (_) {
-                    _panel = false;
-                    _scheduleClose();
-                  },
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(30),
-                    child: BackdropFilter(
-                      filter: ui.ImageFilter.blur(
-                          sigmaX: _panelBlur, sigmaY: _panelBlur),
-                      // Home: the dark purple panel. Full player open: the same
-                      // frosted glass as the pause / seek buttons and the episode
-                      // drawer, so it blends with the rest of the player UI.
-                      child: ListenableBuilder(
-                        listenable: PlayerHub.instance,
-                        builder: (context, child) {
-                          final hub = PlayerHub.instance;
-                          final inPlayer = hub.isPlayerOpen && hub.hasMedia;
-                          return AnimatedContainer(
-                            duration: const Duration(milliseconds: 320),
-                            curve: Curves.easeOutCubic,
-                            decoration: BoxDecoration(
-                              color: inPlayer
-                                  ? Colors.transparent
-                                  : _panelBase.withAlpha(215),
-                              gradient: inPlayer ? _glass : null,
-                              borderRadius: BorderRadius.circular(30),
-                              border: Border.all(
-                                color: inPlayer
-                                    ? Colors.white.withAlpha(90)
-                                    : _accent.withAlpha(80),
-                                width: inPlayer ? 1.4 : 1.2,
-                              ),
-                            ),
-                            child: child,
-                          );
-                        },
-                        child: _reconnectingInPlayer
-                            ? Center(
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const SizedBox(
-                                      width: 28,
-                                      height: 28,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2.5,
-                                        color: Colors.white,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 12),
-                                    Text(
-                                      'Reconnecting...',
-                                      style: bodyStyle(14,
-                                          weight: FontWeight.w700,
-                                          color: Colors.white70),
-                                    ),
-                                  ],
-                                ),
-                              )
-                            : const _PanelBody(),
+                          ),
+                          Positioned(
+                            top: 20,
+                            right: 20,
+                            child: _Icon(Icons.close_rounded,
+                                () => svc.viewing.value = null,
+                                size: 26),
+                          ),
+                        ]),
                       ),
                     ),
                   ),
-                ),
-              ),
-            ),
-
-            // floating multi-size emoji reactions across the player
-            const Positioned.fill(child: _EmojiBurstLayer()),
-
-            // timestamp comment bubbles: drawn above the right panel so it never hides them
-            CommentBubbleLayer(hub: PlayerHub.instance),
-
-            // notification cards
-            const Positioned.fill(child: _NoteLayer()),
-
-            // glass status toast pill (replaces bottom SnackBar)
-            const Positioned.fill(child: _SocialToastLayer()),
-
-            // mute duration modal & delete confirmation modal
-            const Positioned.fill(child: _ChatActionModals()),
-
-            // full size picture viewer
-            if (viewing != null)
-              Positioned.fill(
-                child: GestureDetector(
-                  onTap: () => svc.viewing.value = null,
-                  child: ColoredBox(
-                    color: Colors.black.withAlpha(225),
-                    child: Stack(children: [
-                      Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(40),
-                          child: InteractiveViewer(
-                            child: Image.network(
-                              _mediaUrl(viewing),
-                              headers: Api.instance.headers,
-                              fit: BoxFit.contain,
-                            ),
-                          ),
-                        ),
-                      ),
-                      Positioned(
-                        top: 20,
-                        right: 20,
-                        child: _Icon(
-                            Icons.close_rounded, () => svc.viewing.value = null,
-                            size: 26),
-                      ),
-                    ]),
-                  ),
-                ),
-              ),
-          ]),
-        );
-      }),
+              ]),
+            );
+          }),
     );
   }
 }
@@ -7997,15 +8109,13 @@ class _EmojiBurstWidgetState extends State<_EmojiBurstWidget>
                     final t = ((rawT - p.delay) / span).clamp(0.0, 1.0);
                     if (t <= 0.0 || t >= 1.0) return const SizedBox.shrink();
                     final rise = Curves.easeOutCubic.transform(t);
-                    final pop = t < 0.16
-                        ? Curves.easeOutBack.transform(t / 0.16)
-                        : 1.0;
+                    final pop =
+                        t < 0.16 ? Curves.easeOutBack.transform(t / 0.16) : 1.0;
                     final fade = t > 0.72
                         ? (1.0 - (t - 0.72) / 0.28).clamp(0.0, 1.0)
                         : 1.0;
-                    final sway = math.sin(t * math.pi * 2 * p.swayFreq) *
-                        p.swayAmp *
-                        t;
+                    final sway =
+                        math.sin(t * math.pi * 2 * p.swayFreq) * p.swayAmp * t;
                     final x = p.xFrac * w + p.driftX * t + sway;
                     final y = h * (0.94 - 0.78 * rise);
                     return Positioned(
@@ -8090,7 +8200,8 @@ class _SocialToastLayerState extends State<_SocialToastLayer> {
   Widget build(BuildContext context) {
     if (_text.isEmpty) return const SizedBox.shrink();
     final tp = TextPainter(
-      text: TextSpan(text: _text, style: bodyStyle(15, weight: FontWeight.w800)),
+      text:
+          TextSpan(text: _text, style: bodyStyle(15, weight: FontWeight.w800)),
       textDirection: TextDirection.ltr,
       maxLines: 1,
     )..layout();
@@ -8682,7 +8793,6 @@ class _EpisodeShareCard extends StatelessWidget {
   }
 }
 
-
 class _ScrollBottomBubble extends StatefulWidget {
   const _ScrollBottomBubble({
     required this.visible,
@@ -8740,45 +8850,47 @@ class _ScrollBottomBubbleState extends State<_ScrollBottomBubble>
               child: AnimatedBuilder(
                 animation: _bob,
                 builder: (_, child) => Transform.translate(
-                  offset: Offset(0, -5 * Curves.easeInOut.transform(_bob.value)),
+                  offset:
+                      Offset(0, -5 * Curves.easeInOut.transform(_bob.value)),
                   child: child,
                 ),
-              child: AnimatedScale(
-                scale: widget.visible ? 1.0 : 0.0,
-                duration: Duration(milliseconds: widget.visible ? 260 : 90),
-                curve: widget.visible ? Curves.easeOutBack : Curves.easeIn,
-                child: AnimatedOpacity(
-                  opacity: widget.visible ? 1.0 : 0.0,
-                  duration: Duration(milliseconds: widget.visible ? 180 : 70),
-                  child: MouseRegion(
-                    cursor: SystemMouseCursors.click,
-                    child: GestureDetector(
-                      onTap: widget.onTap,
-                      child: ClipOval(
-                        child: BackdropFilter(
-                          filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                          child: Container(
-                            width: 38,
-                            height: 38,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: _panelBase.withAlpha(150),
-                              gradient: _glass,
-                              border: Border.all(
-                                  color: Colors.white.withAlpha(95),
-                                  width: 1.3),
-                              boxShadow: const [
-                                BoxShadow(
-                                  color: Colors.black54,
-                                  blurRadius: 12,
-                                  offset: Offset(0, 4),
-                                ),
-                              ],
-                            ),
-                            child: const Icon(
-                              Icons.keyboard_arrow_down_rounded,
-                              size: 22,
-                              color: Colors.white,
+                child: AnimatedScale(
+                  scale: widget.visible ? 1.0 : 0.0,
+                  duration: Duration(milliseconds: widget.visible ? 260 : 90),
+                  curve: widget.visible ? Curves.easeOutBack : Curves.easeIn,
+                  child: AnimatedOpacity(
+                    opacity: widget.visible ? 1.0 : 0.0,
+                    duration: Duration(milliseconds: widget.visible ? 180 : 70),
+                    child: MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      child: GestureDetector(
+                        onTap: widget.onTap,
+                        child: ClipOval(
+                          child: BackdropFilter(
+                            filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                            child: Container(
+                              width: 38,
+                              height: 38,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: _panelBase.withAlpha(150),
+                                gradient: _glass,
+                                border: Border.all(
+                                    color: Colors.white.withAlpha(95),
+                                    width: 1.3),
+                                boxShadow: const [
+                                  BoxShadow(
+                                    color: Colors.black54,
+                                    blurRadius: 12,
+                                    offset: Offset(0, 4),
+                                  ),
+                                ],
+                              ),
+                              child: const Icon(
+                                Icons.keyboard_arrow_down_rounded,
+                                size: 22,
+                                color: Colors.white,
+                              ),
                             ),
                           ),
                         ),
@@ -8788,7 +8900,6 @@ class _ScrollBottomBubbleState extends State<_ScrollBottomBubble>
                 ),
               ),
             ),
-            ),
           ),
         ],
       ),
@@ -8797,7 +8908,8 @@ class _ScrollBottomBubbleState extends State<_ScrollBottomBubble>
 }
 
 class _ChatBubbleBurst extends StatefulWidget {
-  const _ChatBubbleBurst({super.key, required this.color, required this.onDone});
+  const _ChatBubbleBurst(
+      {super.key, required this.color, required this.onDone});
   final Color color;
   final VoidCallback onDone;
 
@@ -8848,8 +8960,8 @@ class _ChatBurstPainter extends CustomPainter {
     if (t < 0.18) {
       final k = t / 0.18;
       final r = 10 + 8 * Curves.easeOut.transform(k);
-      canvas.drawCircle(
-          c, r, Paint()..color = color.withAlpha(((1 - k * 0.4) * 255).round()));
+      canvas.drawCircle(c, r,
+          Paint()..color = color.withAlpha(((1 - k * 0.4) * 255).round()));
     }
     final rt = Curves.easeOutCubic.transform(t);
     canvas.drawCircle(
@@ -8884,7 +8996,6 @@ class _ChatBurstPainter extends CustomPainter {
   bool shouldRepaint(covariant _ChatBurstPainter old) =>
       old.t != t || old.color != color;
 }
-
 
 class _HoverScaleBadge extends StatefulWidget {
   const _HoverScaleBadge({
@@ -8981,7 +9092,8 @@ class _UserTitleBadge extends StatelessWidget {
             label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: bodyStyle(fontSize, weight: FontWeight.w800, color: Colors.white),
+            style: bodyStyle(fontSize,
+                weight: FontWeight.w800, color: Colors.white),
           ),
         );
       },

@@ -12,7 +12,9 @@ dependencies:
   google_fonts: ^6.2.1
   http: ^1.2.2
   shared_preferences: ^2.3.2
+  local_auth: ^2.3.0
   path_provider: ^2.1.4
+  background_downloader: ^9.2.0
   window_manager: ^0.4.3
   screen_retriever: ^0.2.0
   desktop_drop: ^0.4.4
@@ -35,6 +37,7 @@ dependencies:
   pasteboard: ^0.3.0
   smtc_windows: ^1.1.0
   local_notifier: ^0.1.6
+  flutter_local_notifications: ^18.0.1
   qr_flutter: ^4.1.0
   flutter_svg: ^2.5.1
 

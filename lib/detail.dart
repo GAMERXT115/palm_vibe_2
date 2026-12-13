@@ -82,7 +82,7 @@ Future<void> showDetailDialog(
       final screen = MediaQuery.of(context).size;
       final isPhone = screen.width < 780;
       final targetW = math.min(940.0, screen.width - (isPhone ? 28 : 48));
-      final targetH = screen.height * (isPhone ? 0.84 : 0.94);
+      final targetH = screen.height * (isPhone ? 0.72 : 0.94);
       final targetRect = Rect.fromCenter(
         center: Offset(screen.width / 2, screen.height / 2),
         width: targetW,
@@ -439,7 +439,7 @@ class _DetailDialogState extends State<DetailDialog> {
       ),
       child: SizedBox(
         width: width,
-        height: size.height * (isPhone ? 0.84 : 0.94),
+        height: size.height * (isPhone ? 0.72 : 0.94),
         child: ListenableBuilder(
           listenable: item,
           builder: (context, _) => GestureDetector(
@@ -601,16 +601,20 @@ class _DetailDialogState extends State<DetailDialog> {
     final header = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(item.title, style: displayStyle(compact ? 22 : 32, height: 1.1)),
-        SizedBox(height: compact ? 8 : 12),
+        Text(item.title, style: displayStyle(compact ? 21 : 32, height: 1.1)),
+        SizedBox(height: compact ? 6 : 12),
         Wrap(
-          spacing: 8,
-          runSpacing: 8,
+          spacing: 6,
+          runSpacing: 6,
           children: [
             Tag(item.typeLabel),
             if (item.industryLabel.isNotEmpty) Tag(item.industryLabel),
           ],
         ),
+        if (compact) ...[
+          const SizedBox(height: 10),
+          _infoRow(),
+        ],
       ],
     );
     return Column(
@@ -621,14 +625,16 @@ class _DetailDialogState extends State<DetailDialog> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(child: header),
-              const SizedBox(width: 12),
+              const SizedBox(width: 10),
               trailingPoster,
             ],
           )
         else
           header,
-        SizedBox(height: compact ? 14 : 20),
-        _infoRow(),
+        if (!compact) ...[
+          const SizedBox(height: 20),
+          _infoRow(),
+        ],
         if (item.description.isNotEmpty) ...[
           SizedBox(height: compact ? 14 : 20),
           Text(
@@ -650,9 +656,10 @@ class _DetailDialogState extends State<DetailDialog> {
   Widget _trailerArea() {
     final banner =
         item.bannerPath != null ? Api.instance.bannerUrl(item) : null;
+    final isPhone = MediaQuery.of(context).size.width < 780;
 
     return AspectRatio(
-      aspectRatio: 16 / 9,
+      aspectRatio: isPhone ? 21 / 9 : 16 / 9,
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -732,21 +739,21 @@ class _DetailDialogState extends State<DetailDialog> {
     final isPhone = MediaQuery.of(context).size.width < 780;
     return Container(
       padding: isPhone
-          ? const EdgeInsets.symmetric(horizontal: 11, vertical: 8)
+          ? const EdgeInsets.symmetric(horizontal: 8, vertical: 5)
           : const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
         color: AppColors.surfaceHigh,
-        borderRadius: BorderRadius.circular(isPhone ? 11 : 14),
+        borderRadius: BorderRadius.circular(isPhone ? 9 : 14),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(label,
-              style: bodyStyle(isPhone ? 10.5 : 12, color: AppColors.textDim)),
-          const SizedBox(height: 3),
+              style: bodyStyle(isPhone ? 9.5 : 12, color: AppColors.textDim)),
+          const SizedBox(height: 2),
           Text(value,
-              style: bodyStyle(isPhone ? 13 : 15, weight: FontWeight.w800)),
+              style: bodyStyle(isPhone ? 11.5 : 15, weight: FontWeight.w800)),
         ],
       ),
     );
@@ -755,10 +762,11 @@ class _DetailDialogState extends State<DetailDialog> {
   Widget _infoRow() {
     final seasons = _seasons.isNotEmpty ? _seasons.length : item.seasonCount;
     final hasVideo = item.hasVideo;
+    final isPhone = MediaQuery.of(context).size.width < 780;
 
     return Wrap(
-      spacing: 12,
-      runSpacing: 12,
+      spacing: isPhone ? 6 : 12,
+      runSpacing: isPhone ? 6 : 12,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         if (item.isTv) ...[

@@ -160,8 +160,11 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         const StoriesRow(),
         Padding(
-          padding: EdgeInsets.symmetric(horizontal: MediaQuery.of(context).size.width < 780 ? 18 : 32),
-          child: Text('Recently added in $name', style: displayStyle(MediaQuery.of(context).size.width < 780 ? 21 : 26)),
+          padding: EdgeInsets.symmetric(
+              horizontal: MediaQuery.of(context).size.width < 780 ? 18 : 32),
+          child: Text('Recently added in $name',
+              style: displayStyle(
+                  MediaQuery.of(context).size.width < 780 ? 21 : 26)),
         ),
         const SizedBox(height: 18),
         _HeroCarousel(items: _recent, resume: _resume),
@@ -416,7 +419,8 @@ class _HeroCarouselState extends State<_HeroCarousel> {
           : _index;
       _pagesCtrl?.dispose();
       _lastFraction = fraction;
-      _pagesCtrl = PageController(viewportFraction: fraction, initialPage: initial);
+      _pagesCtrl =
+          PageController(viewportFraction: fraction, initialPage: initial);
     }
     return _pagesCtrl!;
   }
@@ -527,7 +531,10 @@ class _HeroCarouselState extends State<_HeroCarousel> {
               ).createShader(bounds),
               blendMode: BlendMode.dstIn,
               child: SizedBox(
-                height: (MediaQuery.of(context).size.width * 0.38).clamp(168.0, 444.0),
+                height: MediaQuery.of(context).size.width < 780
+                    ? (MediaQuery.of(context).size.width * 0.56)
+                        .clamp(218.0, 320.0)
+                    : 444.0,
                 child: NotificationListener<ScrollNotification>(
                   onNotification: (note) {
                     if ((note is ScrollStartNotification &&
@@ -740,34 +747,33 @@ class _HeroSlideState extends State<_HeroSlide> {
                           ),
                         );
 
+                        final compact = s < 0.72;
                         return Stack(
                           children: [
                             Positioned(
-                              right: 54 * s,
-                              top: 32 * s,
-                              bottom: 32 * s,
+                              right: compact ? 14.0 : 54 * s,
+                              top: compact ? 14.0 : 32 * s,
+                              bottom: compact ? 46.0 : 32 * s,
                               child: AspectRatio(
                                 aspectRatio: 2 / 3,
                                 child: posterBtn,
                               ),
                             ),
                             Padding(
-                              padding: EdgeInsets.fromLTRB(
-                                  52 * s, 36 * s, 52 * s, 36 * s),
-                              child: ConstrainedBox(
-                                constraints:
-                                    BoxConstraints(maxWidth: c.maxWidth * 0.56),
-                                child: Opacity(
-                                  opacity: (1 - dist * 1.8)
-                                      .clamp(0.0, 1.0)
-                                      .toDouble(),
-                                  child: IgnorePointer(
-                                    ignoring: dist > 0.4,
-                                    child: _SlideText(
-                                      item: item,
-                                      progress: widget.progress,
-                                      scale: s,
-                                    ),
+                              padding: compact
+                                  ? const EdgeInsets.fromLTRB(16, 14, 14, 12)
+                                  : EdgeInsets.fromLTRB(
+                                      52 * s, 36 * s, 52 * s, 36 * s),
+                              child: Opacity(
+                                opacity:
+                                    (1 - dist * 1.8).clamp(0.0, 1.0).toDouble(),
+                                child: IgnorePointer(
+                                  ignoring: dist > 0.4,
+                                  child: _SlideText(
+                                    item: item,
+                                    progress: widget.progress,
+                                    scale: s,
+                                    textWidthFraction: compact ? 0.62 : null,
                                   ),
                                 ),
                               ),
@@ -958,28 +964,38 @@ class _SlideText extends StatelessWidget {
     required this.item,
     this.progress,
     this.scale = 1.0,
+    this.textWidthFraction,
   });
 
   final MediaItem item;
   final ProgressEntry? progress;
   final double scale;
+  final double? textWidthFraction;
 
   @override
   Widget build(BuildContext context) {
     final s = scale;
     final compact = s < 0.72;
+    final badges = Wrap(
+      spacing: 6 * s,
+      runSpacing: 6 * s,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        if (item.industryLabel.isNotEmpty) Tag(item.industryLabel),
+        SubtitleBadge(item: item, expanded: !compact),
+      ],
+    );
     final headerBlock = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Wrap(
-          spacing: 6 * s,
-          runSpacing: 6 * s,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            if (item.industryLabel.isNotEmpty) Tag(item.industryLabel),
-            SubtitleBadge(item: item, expanded: !compact),
-          ],
-        ),
+        if (compact)
+          Transform.scale(
+            scale: 0.78,
+            alignment: Alignment.centerLeft,
+            child: badges,
+          )
+        else
+          badges,
         SizedBox(height: 14 * s),
         Text(
           item.title,
@@ -992,11 +1008,11 @@ class _SlideText extends StatelessWidget {
       ],
     );
 
-    return Column(
+    final upperContent = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         headerBlock,
-        SizedBox(height: 12 * s),
+        SizedBox(height: compact ? 8 : 12 * s),
         Expanded(
           child: item.description.isEmpty
               ? const SizedBox.shrink()
@@ -1004,7 +1020,7 @@ class _SlideText extends StatelessWidget {
                   width: double.infinity,
                   decoration: BoxDecoration(
                     color: Colors.black.withAlpha(55),
-                    borderRadius: BorderRadius.circular(14 * s),
+                    borderRadius: BorderRadius.circular(compact ? 10 : 14 * s),
                     border: Border.all(color: Colors.white.withAlpha(36)),
                   ),
                   clipBehavior: Clip.antiAlias,
@@ -1012,17 +1028,35 @@ class _SlideText extends StatelessWidget {
                     physics: const BouncingScrollPhysics(
                       parent: AlwaysScrollableScrollPhysics(),
                     ),
-                    padding: EdgeInsets.fromLTRB(
-                        14 * s, 10 * s, 14 * s, 10 * s),
+                    padding:
+                        EdgeInsets.fromLTRB(14 * s, 10 * s, 14 * s, 10 * s),
                     child: Text(
                       item.description,
-                      style: bodyStyle((15.0 * s).clamp(11.0, 15.0),
-                          height: 1.38),
+                      style:
+                          bodyStyle((15.0 * s).clamp(11.5, 15.0), height: 1.35),
                     ),
                   ),
                 ),
         ),
-        SizedBox(height: 14 * s),
+      ],
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: textWidthFraction != null
+              ? FractionallySizedBox(
+                  widthFactor: textWidthFraction,
+                  alignment: Alignment.centerLeft,
+                  child: upperContent,
+                )
+              : ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 540),
+                  child: upperContent,
+                ),
+        ),
+        SizedBox(height: compact ? 10 : 14 * s),
         ListenableBuilder(
           listenable:
               Listenable.merge([Watchlist.instance, Downloads.instance]),
@@ -1036,12 +1070,12 @@ class _SlideText extends StatelessWidget {
                     task.status == DlStatus.downloading);
 
             final btnPad = EdgeInsets.symmetric(
-              horizontal: (16 * s).clamp(7.0, 16.0),
-              vertical: (10 * s).clamp(4.0, 10.0),
+              horizontal: compact ? 10.0 : 16.0,
+              vertical: compact ? 6.5 : 10.0,
             );
-            final btnText = bodyStyle((13.5 * s).clamp(9.0, 13.5),
-                weight: FontWeight.w800);
-            final iconSz = (18 * s).clamp(12.0, 18.0);
+            final btnText =
+                bodyStyle(compact ? 11.0 : 13.5, weight: FontWeight.w800);
+            final iconSz = compact ? 14.5 : 18.0;
             final filledSt = FilledButton.styleFrom(
               enabledMouseCursor: SystemMouseCursors.click,
               padding: btnPad,

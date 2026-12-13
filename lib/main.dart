@@ -859,7 +859,9 @@ class _QbtTempScreenState extends State<QbtTempScreen> {
                         isDense: true,
                         filled: true,
                         fillColor: AppColors.surface,
-                        hintText: PlatformEnv.isDesktop ? 'Search torrents or category...  (Ctrl+F)' : 'Search torrents or category...',
+                        hintText: PlatformEnv.isDesktop
+                            ? 'Search torrents or category...  (Ctrl+F)'
+                            : 'Search torrents or category...',
                         hintStyle: bodyStyle(13.5, color: AppColors.textDim),
                         prefixIcon: const Icon(Icons.search_rounded, size: 20),
                         suffixIcon: _searchQuery.isEmpty
@@ -1382,6 +1384,7 @@ class _AppFlowState extends State<_AppFlow> {
 
   bool _confirmed = false;
   bool _addingAccount = false;
+  bool _biometricPending = false;
   String? _verifyingUser;
   String? _confirmError;
 
@@ -1400,13 +1403,17 @@ class _AppFlowState extends State<_AppFlow> {
         !SessionGate.signedOut.value &&
         !SessionGate.switching.value &&
         !Api.instance.connected) {
-      _verifyingUser = accounts.first.username;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          _verifyingUser = null;
-          _selectAccount(accounts.first);
-        }
-      });
+      if (PlatformEnv.isIOS || PlatformEnv.isAndroid) {
+        _biometricPending = true;
+      } else {
+        _verifyingUser = accounts.first.username;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            _verifyingUser = null;
+            _selectAccount(accounts.first);
+          }
+        });
+      }
     }
   }
 
@@ -1613,6 +1620,23 @@ class _AppFlowState extends State<_AppFlow> {
               });
             },
             onDownloads: () => _openDownloads(context),
+          );
+        }
+
+        if (!_addingAccount &&
+            !switching &&
+            accounts.length == 1 &&
+            _biometricPending) {
+          return BiometricLockScreen(
+            username: accounts.first.username,
+            onUnlocked: () {
+              setState(() => _biometricPending = false);
+              _selectAccount(accounts.first);
+            },
+            onUsePassword: () async {
+              setState(() => _biometricPending = false);
+              await SessionGate.signOut();
+            },
           );
         }
 
@@ -1956,7 +1980,8 @@ class _ShellState extends State<Shell> {
   bool get _isHomePage =>
       !_searchOpen && (_tab == AppTab.hollywood || _tab == AppTab.bollywood);
 
-  bool get _isWebPhone => MediaQuery.of(context).size.width < 780;
+  bool get _isWebPhone =>
+      !PlatformEnv.isDesktop && MediaQuery.of(context).size.shortestSide < 600;
 
   Widget _titleBar() {
     if (_isWebPhone) {
@@ -2174,7 +2199,9 @@ class _ShellState extends State<Shell> {
                   isDense: true,
                   filled: true,
                   fillColor: AppColors.surface,
-                  hintText: PlatformEnv.isDesktop ? 'Search movies and TV shows  (Ctrl+F)' : 'Search movies and TV shows',
+                  hintText: PlatformEnv.isDesktop
+                      ? 'Search movies and TV shows  (Ctrl+F)'
+                      : 'Search movies and TV shows',
                   hintStyle: bodyStyle(13.5, color: AppColors.textDim),
                   prefixIcon: const Icon(Icons.search_rounded, size: 20),
                   suffixIcon: (_search.text.isEmpty && !_searchOpen)
