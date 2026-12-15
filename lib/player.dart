@@ -83,6 +83,13 @@ const int kMaxTimeComments = 20;
 /// (it used to be 330 + 156 = 486 tall)
 const double kEpisodesH = 330; // the Episodes part (title row + cards)
 
+/// Phones and narrow windows. A phone held sideways is wider than 780, so the
+/// shorter side is checked too.
+bool _compactUi(BuildContext context) {
+  final s = MediaQuery.of(context).size;
+  return s.width < 780 || (!PlatformEnv.isDesktop && s.shortestSide < 600);
+}
+
 /// A comment pinned to a moment of a video.
 class TimeComment {
   TimeComment(
@@ -140,6 +147,13 @@ class CastService extends ChangeNotifier {
   DateTime _lanCheckedAt = DateTime.fromMillisecondsSinceEpoch(0);
   int _lastCommandId = 0;
   bool _polling = false;
+
+  // What the controller just asked for. Older reports from the receiver are
+  // ignored for a few seconds so they cannot flip the button back.
+  static const Duration _holdFor = Duration(seconds: 6);
+  bool _wantPlaying = true;
+  DateTime _playHoldUntil = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _seekHoldUntil = DateTime.fromMillisecondsSinceEpoch(0);
 
   String? castTarget; // non-null when THIS device is casting to another device
   bool isReceiver =
@@ -232,12 +246,19 @@ class CastService extends ChangeNotifier {
     });
     castTarget = targetDevice;
     isReceiver = false;
+    _playHoldUntil = _seekHoldUntil = DateTime.fromMillisecondsSinceEpoch(0);
     await hub.player.pause();
     notifyListeners();
   }
 
   Future<void> sendControl(String control, [dynamic value]) async {
     if (!isCasting) return;
+    if (control == 'PLAY' || control == 'PAUSE') {
+      _wantPlaying = control == 'PLAY';
+      _playHoldUntil = DateTime.now().add(_holdFor);
+    } else if (control == 'SEEK') {
+      _seekHoldUntil = DateTime.now().add(_holdFor);
+    }
     try {
       await Api.instance.postJson('/api/cast/command', {
         'action': 'CONTROL',
@@ -262,27 +283,30 @@ class CastService extends ChangeNotifier {
     } catch (_) {}
   }
 
+  void _sendHeartbeat() {
+    final hub = PlayerHub.instance;
+    final prefs = PlayerPrefs.instance;
+    unawaited(Api.instance.postJson('/api/cast/heartbeat', {
+      'timestamp': hub.position.value.inMilliseconds / 1000.0,
+      'duration': hub.duration.inMilliseconds / 1000.0,
+      'playing': hub.playing,
+      'volume': prefs.volume,
+      'subDelay': prefs.subDelay,
+      'subIndex': hub.subIndex,
+      'speed': prefs.speed,
+      'zoom': prefs.zoom,
+    }).catchError((_) => <String, dynamic>{}));
+  }
+
   Future<void> _tick() async {
     if (_polling || !Api.instance.connected) return;
     _polling = true;
     try {
       await _resolveDeviceIdentity();
       final hub = PlayerHub.instance;
-      final prefs = PlayerPrefs.instance;
 
       // If this device is the receiver playing a cast, send live state heartbeats
-      if (isReceiver && hub.hasMedia) {
-        unawaited(Api.instance.postJson('/api/cast/heartbeat', {
-          'timestamp': hub.position.value.inMilliseconds / 1000.0,
-          'duration': hub.duration.inMilliseconds / 1000.0,
-          'playing': hub.playing,
-          'volume': prefs.volume,
-          'subDelay': prefs.subDelay,
-          'subIndex': hub.subIndex,
-          'speed': prefs.speed,
-          'zoom': prefs.zoom,
-        }).catchError((_) => <String, dynamic>{}));
-      }
+      if (isReceiver && hub.hasMedia) _sendHeartbeat();
 
       final j = await Api.instance.getJson('/api/cast/status', {
         'deviceName': _deviceName,
@@ -303,12 +327,17 @@ class CastService extends ChangeNotifier {
         } else {
           final remotePos = (j['timestamp'] as num?)?.toDouble() ?? 0;
           final remoteDur = (j['duration'] as num?)?.toDouble() ?? 0;
-          final remotePlaying = j['playing'] == true;
+          final now = DateTime.now();
+          final remotePlaying = now.isBefore(_playHoldUntil)
+              ? _wantPlaying
+              : j['playing'] == true;
           if (remoteDur > 0) {
             hub.duration = Duration(milliseconds: (remoteDur * 1000).round());
           }
-          hub.position.value =
-              Duration(milliseconds: (remotePos * 1000).round());
+          if (now.isAfter(_seekHoldUntil)) {
+            hub.position.value =
+                Duration(milliseconds: (remotePos * 1000).round());
+          }
           if (hub.playing != remotePlaying) {
             hub.playing = remotePlaying;
             hub.refresh();
@@ -330,6 +359,8 @@ class CastService extends ChangeNotifier {
           await _openCastReceiver(fullVp, ts, title);
         } else if (action == 'CONTROL' && isReceiver) {
           _applyRemoteControl('${j['control'] ?? ''}', j['value']);
+          // report the new state right away instead of on the next tick
+          Timer(const Duration(milliseconds: 400), _sendHeartbeat);
         } else if (action == 'STOP_CAST' && isReceiver) {
           isReceiver = false;
           controllerName = null;
@@ -500,6 +531,8 @@ class PlayerHub extends ChangeNotifier {
           }
         }
         notifyListeners();
+      } else if (call.method == 'pipError') {
+        flash('${call.arguments}', icon: Icons.error_outline_rounded);
       } else if (call.method == 'pipTick') {
         if (iosPipActive.value && at != null) {
           position.value = at;
@@ -1498,7 +1531,9 @@ class PlayerHub extends ChangeNotifier {
       });
       final c = j['comment'];
       if (c is Map) {
-        comments = [...comments, TimeComment.fromJson(c)]
+        final added = TimeComment.fromJson(c);
+        // replace, not append: the live update may already have added it
+        comments = [...comments.where((x) => x.id != added.id), added]
           ..sort((a, b) => a.time.compareTo(b.time));
         notifyListeners();
       }
@@ -2403,9 +2438,9 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   double get _drawerH {
-    final s = MediaQuery.of(context).size;
-    if (s.width >= 780) return kEpisodesH;
-    return (s.height * 0.48).clamp(165.0, 205.0);
+    if (!_compactUi(context)) return kEpisodesH;
+    final mq = MediaQuery.of(context);
+    return math.min(200.0 + mq.padding.bottom, mq.size.height * 0.75);
   }
 
   final PlayerHub hub = PlayerHub.instance;
@@ -2518,6 +2553,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     HardwareKeyboard.instance.addHandler(_onPlayerKey);
     FocusManager.instance.addListener(_onFocusChange);
     hub.isPlayerOpen = true;
+    _wasCasting = CastService.instance.isCasting;
+    CastService.instance.addListener(_onCastChange);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       hub.refresh();
@@ -2550,6 +2587,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _singleTapTimer?.cancel();
     _rewindHoldTimer?.cancel();
     _drawer.dispose();
+    CastService.instance.removeListener(_onCastChange);
     _bob.dispose();
     _mainFocus.dispose();
     _fanAnim.dispose();
@@ -2581,10 +2619,22 @@ class _PlayerScreenState extends State<PlayerScreen>
           !_seeking &&
           !_drawerDragging &&
           !_fanOpen &&
+          !CastService.instance.isCasting &&
           _drawer.value < 0.05) {
         _setControlsVisible(false);
       }
     });
+  }
+
+  bool _wasCasting = false;
+
+  /// Starting or ending a cast brings the controls back. While casting they
+  /// only hide on a tap; afterwards they hide by themselves again.
+  void _onCastChange() {
+    final casting = CastService.instance.isCasting;
+    if (!mounted || casting == _wasCasting) return;
+    _wasCasting = casting;
+    _poke();
   }
 
   void _toggleControls() {
@@ -2673,10 +2723,18 @@ class _PlayerScreenState extends State<PlayerScreen>
     final items = <Widget>[
       _HoverGlassOval(child: _subtitleMenu()),
       if (!hub.isLocal)
-        _fanBtn(Icons.cast_rounded, 'Cast', () {
+        _fanBtn(
+            CastService.instance.isCasting
+                ? Icons.close_rounded
+                : Icons.cast_rounded,
+            CastService.instance.isCasting ? 'Stop casting' : 'Cast', () {
           _setFan(false);
-          _openCast();
-        }),
+          if (CastService.instance.isCasting) {
+            unawaited(CastService.instance.stopCasting());
+          } else {
+            _openCast();
+          }
+        }, color: CastService.instance.isCasting ? _accent : null),
       _fanBtn(
           Icons.picture_in_picture_alt_rounded,
           hub.miniOnBack
@@ -3288,7 +3346,8 @@ class _PlayerScreenState extends State<PlayerScreen>
             onVerticalDragStart: (d) {
               if (!_canDrawer ||
                   _seeking ||
-                  d.localPosition.dy > size.height - 105) {
+                  (_drawer.value < 0.05 &&
+                      d.localPosition.dy > size.height - 105)) {
                 return;
               }
               _singleTapTimer?.cancel();
@@ -3328,30 +3387,33 @@ class _PlayerScreenState extends State<PlayerScreen>
               if (!hub.routeTransitioning) _subtitleLayer(size),
               if (hub.buffering && !hub.routeTransitioning)
                 const Center(child: CircularProgressIndicator(color: _accent)),
-              if (CastService.instance.isCasting)
+              if (CastService.instance.isCasting) ...[
                 Positioned.fill(
-                  child: ColoredBox(
-                    color: Colors.black.withAlpha(230),
-                    child: Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          _GlassPill(
-                            text:
-                                'Casting to ${CastService.instance.castTarget}',
-                            icon: Icons.cast_connected_rounded,
-                          ),
-                          const SizedBox(height: 14),
-                          _GlassButton(
-                            label: 'Stop Casting',
-                            onTap: () => CastService.instance.stopCasting(),
-                            purple: false,
-                          ),
-                        ],
-                      ),
+                    child: ColoredBox(color: Colors.black.withAlpha(230))),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: size.height / 2 - 100,
+                  child: Center(
+                    child: _GlassPill(
+                      text: 'Casting to ${CastService.instance.castTarget}',
+                      icon: Icons.cast_connected_rounded,
                     ),
                   ),
                 ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: size.height / 2 + 68,
+                  child: Center(
+                    child: _GlassButton(
+                      label: 'Stop Casting',
+                      onTap: () => CastService.instance.stopCasting(),
+                      purple: false,
+                    ),
+                  ),
+                ),
+              ],
               if (hub.iosPipActive.value && !CastService.instance.isCasting)
                 Positioned.fill(
                   child: ColoredBox(
@@ -4402,8 +4464,8 @@ class _EpisodeDrawerState extends State<_EpisodeDrawer> {
     final i = widget.hub.episode == null
         ? 0
         : _view.episodes.indexOf(widget.hub.episode!);
-    _scroll =
-        ScrollController(initialScrollOffset: math.max(0, i) * (_card + _gap));
+    final step = PlatformEnv.isDesktop ? _card + _gap : 136.0 + 10;
+    _scroll = ScrollController(initialScrollOffset: math.max(0, i) * step);
   }
 
   @override
@@ -4415,7 +4477,7 @@ class _EpisodeDrawerState extends State<_EpisodeDrawer> {
   @override
   Widget build(BuildContext context) {
     final hub = widget.hub;
-    final isPhone = MediaQuery.of(context).size.width < 780;
+    final isPhone = _compactUi(context);
     final hPad = isPhone ? 16.0 : 32.0;
     return ClipRRect(
       borderRadius:
@@ -4430,66 +4492,72 @@ class _EpisodeDrawerState extends State<_EpisodeDrawer> {
             gradient: _glassGradient,
             border: Border.all(color: _glassBorder, width: 1.4),
           ),
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            SizedBox(height: isPhone ? 7 : 10),
-            Center(
-              child: Container(
-                  width: isPhone ? 38 : 46,
-                  height: 4,
-                  decoration: BoxDecoration(
-                      color: Colors.white38,
-                      borderRadius: BorderRadius.circular(3))),
-            ),
-            Padding(
-              padding: EdgeInsets.fromLTRB(hPad, isPhone ? 4 : 8, hPad, 2),
-              child: Row(children: [
-                Text('Episodes', style: displayStyle(isPhone ? 15.5 : 18)),
-                const SizedBox(width: 18),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                      color: Colors.white.withAlpha(24),
-                      borderRadius: BorderRadius.circular(10)),
-                  child: DropdownButton<int>(
-                    value: hub.seasons.indexOf(_view),
-                    isDense: true,
-                    iconSize: 18,
-                    style: bodyStyle(13.5, weight: FontWeight.w700),
-                    underline: const SizedBox.shrink(),
-                    dropdownColor: AppColors.surfaceHigh,
-                    items: [
-                      for (var i = 0; i < hub.seasons.length; i++)
-                        DropdownMenuItem(
-                            value: i,
-                            child: Text('Season ${hub.seasons[i].number}')),
-                    ],
-                    onChanged: (i) {
-                      if (i == null) return;
-                      setState(() => _view = hub.seasons[i]);
-                      if (_scroll.hasClients) _scroll.jumpTo(0);
-                    },
-                  ),
-                ),
-              ]),
-            ),
-            Expanded(
-              child: ListenableBuilder(
-                listenable: hub,
-                builder: (context, _) => ListView.separated(
-                  controller: _scroll,
-                  scrollDirection: Axis.horizontal,
-                  padding: EdgeInsets.fromLTRB(
-                      hPad, isPhone ? 4 : 6, hPad, isPhone ? 6 : 8),
-                  itemCount: _view.episodes.length,
-                  separatorBuilder: (_, __) =>
-                      SizedBox(width: isPhone ? 10 : _gap),
-                  itemBuilder: (_, i) => _card_(_view.episodes[i]),
-                ),
-              ),
-            ),
-          ]),
+          child: SafeArea(
+              top: false,
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(height: isPhone ? 7 : 10),
+                    Center(
+                      child: Container(
+                          width: isPhone ? 38 : 46,
+                          height: 4,
+                          decoration: BoxDecoration(
+                              color: Colors.white38,
+                              borderRadius: BorderRadius.circular(3))),
+                    ),
+                    Padding(
+                      padding:
+                          EdgeInsets.fromLTRB(hPad, isPhone ? 4 : 8, hPad, 2),
+                      child: Row(children: [
+                        Text('Episodes',
+                            style: displayStyle(isPhone ? 15.5 : 18)),
+                        const SizedBox(width: 18),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                              color: Colors.white.withAlpha(24),
+                              borderRadius: BorderRadius.circular(10)),
+                          child: DropdownButton<int>(
+                            value: hub.seasons.indexOf(_view),
+                            isDense: true,
+                            iconSize: 18,
+                            style: bodyStyle(13.5, weight: FontWeight.w700),
+                            underline: const SizedBox.shrink(),
+                            dropdownColor: AppColors.surfaceHigh,
+                            items: [
+                              for (var i = 0; i < hub.seasons.length; i++)
+                                DropdownMenuItem(
+                                    value: i,
+                                    child: Text(
+                                        'Season ${hub.seasons[i].number}')),
+                            ],
+                            onChanged: (i) {
+                              if (i == null) return;
+                              setState(() => _view = hub.seasons[i]);
+                              if (_scroll.hasClients) _scroll.jumpTo(0);
+                            },
+                          ),
+                        ),
+                      ]),
+                    ),
+                    Expanded(
+                      child: ListenableBuilder(
+                        listenable: hub,
+                        builder: (context, _) => ListView.separated(
+                          controller: _scroll,
+                          scrollDirection: Axis.horizontal,
+                          padding: EdgeInsets.fromLTRB(
+                              hPad, isPhone ? 4 : 6, hPad, isPhone ? 6 : 8),
+                          itemCount: _view.episodes.length,
+                          separatorBuilder: (_, __) =>
+                              SizedBox(width: isPhone ? 10 : _gap),
+                          itemBuilder: (_, i) => _card_(_view.episodes[i]),
+                        ),
+                      ),
+                    ),
+                  ])),
         ),
       ),
     );
@@ -4498,9 +4566,8 @@ class _EpisodeDrawerState extends State<_EpisodeDrawer> {
   Widget _card_(Episode e) {
     final hub = widget.hub;
     final item = widget.item;
-    final isPhone =
-        !PlatformEnv.isDesktop || MediaQuery.of(context).size.width < 780;
-    final cardW = isPhone ? 112.0 : _card;
+    final isPhone = _compactUi(context);
+    final cardW = isPhone ? 136.0 : _card;
     e.loadRuntime(item);
     final current = e == hub.episode;
     final parts = splitEpisode(e.name);
@@ -4783,6 +4850,7 @@ class _SeekBarState extends State<SeekBar> {
     _preview?.dispose();
     final hadFocus = _cFocus.hasFocus;
     _cFocus.dispose();
+    _emojiScroll.dispose();
     _cText.dispose();
     if (hadFocus) {
       WidgetsBinding.instance.addPostFrameCallback(
@@ -4861,6 +4929,89 @@ class _SeekBarState extends State<SeekBar> {
     final err = await PlayerHub.instance.deleteComment(c);
     if (!mounted) return;
     if (err != null) setState(() => _cError = err);
+  }
+
+  // the same emojis, in the same order, as the chat composer (social.dart)
+  static const List<String> _emojis = [
+    '😂', '🤣', '😭', '😍', '🔥', '💀', '🤯', '😱', //
+    '👏', '❤️', '💯', '👍', '👎', '🥳', '😎', '🤩', //
+    '😳', '🥺', '😤', '😡', '🤔', '🙄', '😏', '😬', //
+    '👻', '🤡', '🙌', '🫶', '🙏', '🎉', '✨', '🍿', //
+    '🎬', '⚡', '👀', '💔', '😅', '😴', '🤮', '🤝', //
+  ];
+  final ScrollController _emojiScroll = ScrollController();
+
+  /// Puts an emoji where the cursor is (at the end if the box was never used).
+  void _insertEmoji(String emoji) {
+    final value = _cText.value;
+    final sel = value.selection;
+    final start = sel.isValid ? sel.start : value.text.length;
+    final end = sel.isValid ? sel.end : value.text.length;
+    final text = value.text.replaceRange(start, end, emoji);
+    if (text.characters.length > 200) return;
+    _cText.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: start + emoji.length),
+    );
+  }
+
+  Widget _emojiStrip() {
+    // counts as part of the text box, so the keyboard stays open
+    return TextFieldTapRegion(
+      child: SizedBox(
+        height: 32,
+        child: Listener(
+          // lets a mouse wheel scroll the row sideways
+          onPointerSignal: (e) {
+            if (e is PointerScrollEvent && _emojiScroll.hasClients) {
+              _emojiScroll.jumpTo(
+                  (_emojiScroll.offset + e.scrollDelta.dy + e.scrollDelta.dx)
+                      .clamp(0.0, _emojiScroll.position.maxScrollExtent)
+                      .toDouble());
+            }
+          },
+          child: ScrollConfiguration(
+            behavior: ScrollConfiguration.of(context).copyWith(
+              scrollbars: false,
+              dragDevices: {
+                PointerDeviceKind.touch,
+                PointerDeviceKind.mouse,
+                PointerDeviceKind.trackpad,
+                PointerDeviceKind.stylus,
+              },
+            ),
+            child: ListView.separated(
+              controller: _emojiScroll,
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.only(right: 6),
+              physics: const BouncingScrollPhysics(
+                parent: AlwaysScrollableScrollPhysics(),
+              ),
+              itemCount: _emojis.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 5),
+              itemBuilder: (_, i) => MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  onTap: () => _insertEmoji(_emojis[i]),
+                  child: Container(
+                    width: 32,
+                    height: 32,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withAlpha(14),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white.withAlpha(24)),
+                    ),
+                    child: Text(_emojis[i],
+                        style: const TextStyle(fontSize: 17, height: 1.1)),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _scopeIcon(IconData icon, String tip, bool on, VoidCallback onTap) {
@@ -5024,6 +5175,8 @@ class _SeekBarState extends State<SeekBar> {
                                 size: 18, color: Colors.white),
                       ),
                     ]),
+                    const SizedBox(height: 6),
+                    _emojiStrip(),
                     if (_cError != null)
                       Padding(
                         padding: const EdgeInsets.only(top: 6),

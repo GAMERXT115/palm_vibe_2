@@ -54,11 +54,18 @@ final class PalmVibePipManager: NSObject, AVPictureInPictureControllerDelegate {
   private var pipActive = false
   private var restoring = false
   private var seeking = false
+  private var lastProblem: String?
 
   init(channel: FlutterMethodChannel) {
     self.channel = channel
     super.init()
     player.volume = 0
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(onWillResignActive),
+      name: UIApplication.willResignActiveNotification,
+      object: nil
+    )
     NotificationCenter.default.addObserver(
       self,
       selector: #selector(onDidEnterBackground),
@@ -149,7 +156,14 @@ final class PalmVibePipManager: NSObject, AVPictureInPictureControllerDelegate {
           self.applySubtitle()
           self.follow(tolerance: 0.5)
         } else if observed.status == .failed {
-          print("[PiP] could not load video: \(String(describing: observed.error))")
+          if urlString.contains("/api/hls/index.m3u8") {
+            // retry without the subtitle playlist
+            let plain = urlString.replacingOccurrences(of: "/api/hls/index.m3u8", with: "/api/hls/video.m3u8")
+            self.load(plain, headers: headers)
+            self.currentUrl = urlString
+          } else {
+            self.lastProblem = "PiP could not load the video: \(observed.error?.localizedDescription ?? "unknown error")"
+          }
         }
       }
     }
@@ -180,10 +194,19 @@ final class PalmVibePipManager: NSObject, AVPictureInPictureControllerDelegate {
       }
     }
     if isPlaying {
+      activateAudio()
       if player.rate != rate { player.rate = rate }
     } else if player.rate != 0 {
       player.pause()
     }
+  }
+
+  /// iOS only starts PiP by itself for a playback session that does not mix.
+  private func activateAudio() {
+    let session = AVAudioSession.sharedInstance()
+    if session.category == .playback && session.categoryOptions.isEmpty { return }
+    try? session.setCategory(.playback, mode: .moviePlayback, options: [])
+    try? session.setActive(true)
   }
 
   private func applySubtitle() {
@@ -199,11 +222,11 @@ final class PalmVibePipManager: NSObject, AVPictureInPictureControllerDelegate {
     item.select(match ?? group.options.first, in: group)
   }
 
-  private func activeWindowRootView() -> UIView? {
+  private func activeWindow() -> UIWindow? {
     for scene in UIApplication.shared.connectedScenes {
       if let ws = scene as? UIWindowScene {
         if let key = ws.windows.first(where: { $0.isKeyWindow }) ?? ws.windows.first {
-          return key.rootViewController?.view
+          return key
         }
       }
     }
@@ -215,18 +238,19 @@ final class PalmVibePipManager: NSObject, AVPictureInPictureControllerDelegate {
     if pipController != nil, hostView?.window != nil {
       return
     }
-    guard let root = activeWindowRootView() else { return }
-    try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+    guard let window = activeWindow() else { return }
+    try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: [])
     try? AVAudioSession.sharedInstance().setActive(true)
     hostView?.removeFromSuperview()
 
-    // Has to be in the window for PiP to start, but should not be seen.
-    let container = PlayerLayerView(frame: CGRect(x: 0, y: 0, width: 320, height: 180))
+    // iOS starts PiP by itself only for a full-size, visible player. It sits
+    // behind the opaque Flutter view, so it is never actually seen.
+    let container = PlayerLayerView(frame: window.bounds)
+    container.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     container.isUserInteractionEnabled = false
-    container.alpha = 0.01
     container.playerLayer.player = player
     container.playerLayer.videoGravity = .resizeAspect
-    root.insertSubview(container, at: 0)
+    window.insertSubview(container, at: 0)
     hostView = container
 
     let controller = AVPictureInPictureController(playerLayer: container.playerLayer)
@@ -237,16 +261,35 @@ final class PalmVibePipManager: NSObject, AVPictureInPictureControllerDelegate {
     pipController = controller
   }
 
-  @objc private func onDidEnterBackground() {
-    // Fallback in case iOS did not start PiP by itself.
+  @objc private func onWillResignActive() {
     guard hasMedia && isPlaying else { return }
-    startPip()
+    activateAudio()
+    if player.rate == 0 { player.rate = rate }
+  }
+
+  @objc private func onDidEnterBackground() {
+    guard hasMedia && isPlaying else { return }
+    // Note why PiP did not appear, to show when the app is opened again.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+      guard let self = self, !self.pipActive,
+        UIApplication.shared.applicationState == .background
+      else { return }
+      let ready = self.player.currentItem?.status == .readyToPlay
+      let possible = self.pipController?.isPictureInPicturePossible == true
+      self.lastProblem = self.lastProblem ?? "PiP did not start (video ready: \(ready), PiP possible: \(possible))"
+    }
   }
 
   @objc private func onDidBecomeActive() {
     if pipController?.isPictureInPictureActive == true {
       restoring = true
       pipController?.stopPictureInPicture()
+    }
+    if let problem = lastProblem {
+      lastProblem = nil
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+        self?.channel.invokeMethod("pipError", arguments: problem)
+      }
     }
   }
 
@@ -307,6 +350,7 @@ final class PalmVibePipManager: NSObject, AVPictureInPictureControllerDelegate {
   func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
     pipActive = true
     restoring = false
+    lastProblem = nil
     follow(tolerance: 1.0)
     player.volume = volume
     startTicking()
@@ -331,7 +375,7 @@ final class PalmVibePipManager: NSObject, AVPictureInPictureControllerDelegate {
     _ controller: AVPictureInPictureController,
     failedToStartPictureInPictureWithError error: Error
   ) {
-    print("[PiP] failed to start: \(error)")
+    lastProblem = "PiP failed to start: \(error.localizedDescription)"
     handBack(playing: isPlaying)
   }
 }

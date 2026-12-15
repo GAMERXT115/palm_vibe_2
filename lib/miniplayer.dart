@@ -36,15 +36,33 @@ String _fmt(Duration d) {
       : '${two(d.inMinutes % 60)}:${two(d.inSeconds % 60)}';
 }
 
+/// A real phone or tablet-sized touch screen, in either orientation.
+bool get _phoneMini {
+  if (PlatformEnv.isDesktop) return false;
+  final v = WidgetsBinding.instance.platformDispatcher.views.first;
+  return (v.physicalSize / v.devicePixelRatio).shortestSide < 600;
+}
+
+/// The room the card may move in. The app passes desktop-sized margins, which
+/// leave too little height on a phone held sideways.
+EdgeInsets _miniSafe(BuildContext context, EdgeInsets given) {
+  if (!_phoneMini) return given;
+  final pad = MediaQuery.of(context).padding;
+  return EdgeInsets.fromLTRB(pad.left + 10, pad.top + 56,
+      pad.right + 10 + math.max(0, given.right - 20), pad.bottom + 12);
+}
+
 Rect miniPlayerCardRect(BuildContext context) {
   if (_MiniLayerState.lastCardRect != null) {
     return _MiniLayerState.lastCardRect!;
   }
   final area = MediaQuery.of(context).size;
   final isPhone = area.width < 780;
-  final safe = isPhone
-      ? const EdgeInsets.fromLTRB(12, 88, 12, 16)
-      : const EdgeInsets.fromLTRB(20, 112, 20, 24);
+  final safe = _miniSafe(
+      context,
+      isPhone
+          ? const EdgeInsets.fromLTRB(12, 88, 12, 16)
+          : const EdgeInsets.fromLTRB(20, 112, 20, 24));
   final subs = PlayerHub.instance.subIndex >= 0;
   final w = _MiniCard.widthFor(area.width);
   final h = _MiniCard.heightFor(subs, screenW: area.width);
@@ -531,11 +549,11 @@ class _MiniLayerState extends State<_MiniLayer>
   double get _h => _MiniCard.heightFor(PlayerHub.instance.subIndex >= 0,
       screenW: _area.width > 0 ? _area.width : 1280);
   double get _dismissDistance => _h * _dismissFactor;
-  double get _minX => widget.safeArea.left;
-  double get _maxX => math.max(_minX, _area.width - widget.safeArea.right - _w);
-  double get _minY => widget.safeArea.top;
-  double get _maxY =>
-      math.max(_minY, _area.height - widget.safeArea.bottom - _h);
+  EdgeInsets get _safe => _miniSafe(context, widget.safeArea);
+  double get _minX => _safe.left;
+  double get _maxX => math.max(_minX, _area.width - _safe.right - _w);
+  double get _minY => _safe.top;
+  double get _maxY => math.max(_minY, _area.height - _safe.bottom - _h);
 
   Offset _dockOffset(MiniDock d) {
     final t = d.t.clamp(0.0, 1.0);
@@ -739,7 +757,8 @@ class _MiniCard extends StatelessWidget {
   });
 
   static const double width = 340;
-  static double widthFor(double screenW) => screenW < 780 ? 226.0 : width;
+  static double widthFor(double screenW) =>
+      _phoneMini ? 208.0 : (screenW < 780 ? 226.0 : width);
   static const double _radius = 20;
   static const double _pad = 8;
   static const double _headerH = 28;
@@ -750,6 +769,18 @@ class _MiniCard extends StatelessWidget {
   static double videoHeightFor(double w) => (w - 2 - _pad * 2) * 9 / 16;
   static double heightFor(bool subs, {double screenW = 1280}) {
     final w = widthFor(screenW);
+    if (_phoneMini) {
+      return 2 +
+          _pad * 2 +
+          _headerH +
+          _gap +
+          videoHeightFor(w) +
+          _gap +
+          34 + // title
+          16 + // seek bar
+          8 +
+          40; // buttons
+    }
     return 2 +
         _pad * 2 +
         _headerH +
@@ -777,7 +808,7 @@ class _MiniCard extends StatelessWidget {
           Listenable.merge([hub, DesktopNotch.instance, CastService.instance]),
       builder: (context, _) {
         if (!hub.hasMedia) return const SizedBox.shrink();
-        final subsOn = hub.subIndex >= 0;
+        final subsOn = hub.subIndex >= 0 && !_phoneMini;
         final cardW = widthFor(MediaQuery.of(context).size.width);
         return MouseRegion(
           cursor:
@@ -832,39 +863,36 @@ class _MiniCard extends StatelessWidget {
                                 const SubtitleTriple(),
                                 const SizedBox(height: 6),
                               ],
-                              SizedBox(height: _titleH, child: _titles(hub)),
-                              SizedBox(
-                                height: _seekH + 12 + _controlsH,
-                                child: Stack(
-                                  clipBehavior: Clip.none,
-                                  children: [
-                                    Positioned(
-                                      left: 0,
-                                      right: 0,
-                                      top: _seekH + 12,
-                                      height: _controlsH,
-                                      child: _controls(hub),
-                                    ),
-                                    Positioned(
-                                      left: 0,
-                                      right: 0,
-                                      top: -20,
-                                      height: _seekH + 24,
-                                      child: ValueListenableBuilder<Duration>(
-                                        valueListenable: hub.position,
-                                        builder: (_, pos, __) => SeekBar(
-                                          position: pos,
-                                          duration: hub.duration,
-                                          onSeek: hub.player.seek,
-                                          onActive: (_) {},
-                                          showTimes: false,
-                                          height: _seekH,
-                                        ),
+                              if (_phoneMini) ...[
+                                SizedBox(height: 34, child: _titles(hub)),
+                                SizedBox(height: 16, child: _seek(hub, 16)),
+                                const SizedBox(height: 8),
+                                SizedBox(height: 40, child: _controls(hub)),
+                              ] else ...[
+                                SizedBox(height: _titleH, child: _titles(hub)),
+                                SizedBox(
+                                  height: _seekH + 12 + _controlsH,
+                                  child: Stack(
+                                    clipBehavior: Clip.none,
+                                    children: [
+                                      Positioned(
+                                        left: 0,
+                                        right: 0,
+                                        top: _seekH + 12,
+                                        height: _controlsH,
+                                        child: _controls(hub),
                                       ),
-                                    ),
-                                  ],
+                                      Positioned(
+                                        left: 0,
+                                        right: 0,
+                                        top: -20,
+                                        height: _seekH + 24,
+                                        child: _seek(hub, _seekH),
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                              ),
+                              ],
                             ]),
                       ),
                     ),
@@ -875,6 +903,28 @@ class _MiniCard extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+
+  Widget _seek(PlayerHub hub, double height) {
+    return ValueListenableBuilder<Duration>(
+      valueListenable: hub.position,
+      builder: (_, pos, __) => SeekBar(
+        position: pos,
+        duration: hub.duration,
+        onSeek: (d) {
+          final cast = CastService.instance;
+          if (cast.isCasting) {
+            hub.position.value = d;
+            cast.sendControl('SEEK', d.inMilliseconds / 1000.0);
+          } else {
+            hub.player.seek(d);
+          }
+        },
+        onActive: (_) {},
+        showTimes: false,
+        height: height,
+      ),
     );
   }
 
@@ -977,6 +1027,25 @@ class _MiniCard extends StatelessWidget {
                   subtitleViewConfiguration:
                       const SubtitleViewConfiguration(visible: false),
                 ),
+              if (_phoneMini && hub.subIndex >= 0)
+                Positioned(
+                  left: 6,
+                  right: 6,
+                  bottom: 4,
+                  child: ValueListenableBuilder<String>(
+                    valueListenable: hub.subtitleText,
+                    builder: (_, text, __) => Text(
+                      text,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: bodyStyle(10, weight: FontWeight.w800).copyWith(
+                          shadows: const [
+                            Shadow(color: Colors.black, blurRadius: 4)
+                          ]),
+                    ),
+                  ),
+                ),
               if (hub.buffering)
                 const ColoredBox(
                   color: Colors.black45,
@@ -1056,8 +1125,14 @@ class _MiniCard extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,
               style: bodyStyle(13, weight: FontWeight.w700)),
+      if (_phoneMini)
+        ValueListenableBuilder<Duration>(
+          valueListenable: hub.position,
+          builder: (_, pos, __) => Text('${_fmt(pos)} / ${_fmt(hub.duration)}',
+              maxLines: 1, style: bodyStyle(10, color: Colors.white54)),
+        ),
       // movies show nothing under the title; shows show the show name
-      if (it.isTv) ...[
+      if (it.isTv && !_phoneMini) ...[
         const SizedBox(height: 2),
         Text(it.title,
             maxLines: 1,
@@ -1071,13 +1146,14 @@ class _MiniCard extends StatelessWidget {
     return ValueListenableBuilder<Duration>(
       valueListenable: hub.position,
       builder: (context, pos, _) => Row(children: [
-        SizedBox(
-            width: 52,
-            child: Padding(
-                padding: const EdgeInsets.only(left: 4),
-                child: Text(_fmt(pos),
-                    style: bodyStyle(10.5,
-                        color: Colors.white54, weight: FontWeight.w600)))),
+        if (!_phoneMini)
+          SizedBox(
+              width: 52,
+              child: Padding(
+                  padding: const EdgeInsets.only(left: 4),
+                  child: Text(_fmt(pos),
+                      style: bodyStyle(10.5,
+                          color: Colors.white54, weight: FontWeight.w600)))),
         Expanded(
           child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
             _CtrlBtn(
@@ -1108,14 +1184,15 @@ class _MiniCard extends StatelessWidget {
                 icon: Icons.forward_10_rounded, onTap: () => hub.seekBy(10)),
           ]),
         ),
-        SizedBox(
-            width: 52,
-            child: Padding(
-                padding: const EdgeInsets.only(right: 4),
-                child: Text(_fmt(hub.duration),
-                    textAlign: TextAlign.right,
-                    style: bodyStyle(10.5,
-                        color: Colors.white54, weight: FontWeight.w600)))),
+        if (!_phoneMini)
+          SizedBox(
+              width: 52,
+              child: Padding(
+                  padding: const EdgeInsets.only(right: 4),
+                  child: Text(_fmt(hub.duration),
+                      textAlign: TextAlign.right,
+                      style: bodyStyle(10.5,
+                          color: Colors.white54, weight: FontWeight.w600)))),
       ]),
     );
   }
