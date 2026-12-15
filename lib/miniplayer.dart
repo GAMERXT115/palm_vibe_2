@@ -971,6 +971,7 @@ class _MiniCard extends StatelessWidget {
               const ColoredBox(color: Colors.black),
               if (!hideVideo)
                 Video(
+                  pauseUponEnteringBackgroundMode: !PlatformEnv.isIOS,
                   controller: hub.video,
                   controls: NoVideoControls,
                   subtitleViewConfiguration:
@@ -2068,6 +2069,7 @@ class _NotchTransition extends StatelessWidget {
                         child: ColoredBox(
                           color: Colors.black,
                           child: Video(
+                            pauseUponEnteringBackgroundMode: !PlatformEnv.isIOS,
                             controller: hub.video,
                             controls: NoVideoControls,
                             subtitleViewConfiguration:
@@ -2142,6 +2144,8 @@ class _NotchBody extends StatelessWidget {
                                           onTap: notch.exitAndOpenPlayer,
                                           radius: 24,
                                           child: Video(
+                                            pauseUponEnteringBackgroundMode:
+                                                !PlatformEnv.isIOS,
                                             controller: hub.video,
                                             controls: NoVideoControls,
                                             subtitleViewConfiguration:

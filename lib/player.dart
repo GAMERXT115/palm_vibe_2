@@ -6,6 +6,7 @@ import 'platform_env.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'io_compat.dart';
+import 'lan_ips.dart';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter, lerpDouble;
 import 'clips.dart';
@@ -135,7 +136,8 @@ class CastService extends ChangeNotifier {
 
   Timer? _pollTimer;
   String _deviceName = '';
-  String _lanIp = '';
+  String _lanIps = ''; // this device's own local addresses, comma separated
+  DateTime _lanCheckedAt = DateTime.fromMillisecondsSinceEpoch(0);
   int _lastCommandId = 0;
   bool _polling = false;
 
@@ -186,11 +188,10 @@ class CastService extends ChangeNotifier {
         _deviceName = '$osLabel ($suffix)';
       }
     }
-    if (_lanIp.isEmpty) {
-      final host = Uri.tryParse(Api.instance.baseUrl)?.host ?? '';
-      if (RegExp(r'^\d+\.\d+\.\d+\.\d+$').hasMatch(host)) {
-        _lanIp = host;
-      }
+    // re-read now and then: joining another Wi-Fi or a hotspot changes these
+    if (DateTime.now().difference(_lanCheckedAt).inSeconds >= 10) {
+      _lanCheckedAt = DateTime.now();
+      _lanIps = (await localIpv4Addresses()).join(',');
     }
   }
 
@@ -201,7 +202,7 @@ class CastService extends ChangeNotifier {
     try {
       final j = await Api.instance.getJson('/api/cast/devices', {
         'deviceName': _deviceName,
-        if (_lanIp.isNotEmpty) 'lanIp': _lanIp,
+        if (_lanIps.isNotEmpty) 'lanIps': _lanIps,
       });
       return [
         for (final d in (j['devices'] as List? ?? []))
@@ -285,7 +286,7 @@ class CastService extends ChangeNotifier {
 
       final j = await Api.instance.getJson('/api/cast/status', {
         'deviceName': _deviceName,
-        if (_lanIp.isNotEmpty) 'lanIp': _lanIp,
+        if (_lanIps.isNotEmpty) 'lanIps': _lanIps,
         'afterId': '$_lastCommandId',
       });
 
@@ -476,38 +477,75 @@ class PlayerHub extends ChangeNotifier {
     if (!PlatformEnv.isIOS || _pipWired) return;
     _pipWired = true;
     _pipChannel.setMethodCallHandler((call) async {
+      final args = call.arguments is Map ? call.arguments as Map : const {};
+      final sec = (args['position'] as num?)?.toDouble();
+      final at =
+          sec == null ? null : Duration(milliseconds: (sec * 1000).round());
       if (call.method == 'pipState') {
-        iosPipActive.value = call.arguments == true;
-        notifyListeners();
-      } else if (call.method == 'pipCommand') {
-        final cmd = '${call.arguments ?? ''}';
-        if (cmd == 'play' && !playing) {
-          player.play();
-        } else if (cmd == 'pause' && playing) {
-          player.pause();
+        final active = args['active'] == true;
+        final wasActive = iosPipActive.value;
+        iosPipActive.value = active;
+        if (active) {
+          // the native PiP player takes over picture and sound
+          await player.pause();
+        } else if (wasActive && hasMedia) {
+          if (at != null) {
+            position.value = at;
+            await player.seek(at);
+          }
+          if (args['playing'] == true) {
+            await player.play();
+          } else {
+            await player.pause();
+          }
         }
-      } else if (call.method == 'pipSeekBy') {
-        final delta = (call.arguments as num?)?.round() ?? 0;
-        if (delta != 0) seekBy(delta);
+        notifyListeners();
+      } else if (call.method == 'pipTick') {
+        if (iosPipActive.value && at != null) {
+          position.value = at;
+          _updateTriple(at);
+        }
       }
     });
   }
 
+  /// The address the native iOS player loads for Picture-in-Picture.
+  String _pipUrl(String subLabel) {
+    if (localFile != null) return localFile!;
+    final it = item;
+    if (it == null || currentPath.isEmpty) return '';
+    final lower = currentPath.toLowerCase();
+    final direct = lower.endsWith('.mp4') ||
+        lower.endsWith('.m4v') ||
+        lower.endsWith('.mov');
+    if (direct && subLabel.isEmpty) {
+      return Api.instance.streamUrl(it.category, currentPath);
+    }
+    // HLS plays MKV/AVI natively and carries the subtitle tracks
+    return Api.instance.uri('/api/hls/index.m3u8', {
+      'category': it.category,
+      'path': currentPath,
+      'auth': Api.instance.authToken,
+    }).toString();
+  }
+
+  DateTime _lastPipSync = DateTime.fromMillisecondsSinceEpoch(0);
+
   void syncIosPip() {
     if (!PlatformEnv.isIOS) return;
     _initIosPip();
-    final sub = subTriple.value.current.trim().isNotEmpty
-        ? subTriple.value.current.trim()
-        : subtitleText.value.trim();
+    _lastPipSync = DateTime.now();
+    final subLabel = subIndex >= 0 && subIndex < subtitles.length
+        ? subtitles[subIndex].label
+        : '';
     unawaited(_pipChannel.invokeMethod('sync', {
-      'hasMedia': hasMedia,
+      'hasMedia': hasMedia && !CastService.instance.isCasting,
       'playing': playing,
-      'title': title.isEmpty ? (item?.title ?? 'Palm Vibe') : title,
-      'subtitle': sub,
-      'duration': duration.inMilliseconds / 1000.0,
       'position': position.value.inMilliseconds / 1000.0,
       'rate': PlayerPrefs.instance.speed,
-      'posterUrl': item != null ? Api.instance.posterUrl(item!) : '',
+      'volume': PlayerPrefs.instance.volume,
+      'url': hasMedia ? _pipUrl(subLabel) : '',
+      'subtitleLabel': subLabel,
       'headers': Api.instance.headers,
     }).catchError((_) {}));
   }
@@ -601,7 +639,10 @@ class PlayerHub extends ChangeNotifier {
     player.stream.position.listen((v) {
       position.value = v;
       _tick(v);
-      if (iosPipActive.value) syncIosPip();
+      if (PlatformEnv.isIOS &&
+          DateTime.now().difference(_lastPipSync).inMilliseconds >= 1000) {
+        syncIosPip();
+      }
     });
     player.stream.subtitle.listen((lines) {
       subtitleText.value = lines.where((l) => l.trim().isNotEmpty).join('\n');
@@ -954,6 +995,7 @@ class PlayerHub extends ChangeNotifier {
     subtitleText.value = '';
     subTriple.value = SubTriple.empty;
     position.value = Duration.zero;
+    syncIosPip(); // tears the PiP player down
     notifyListeners();
   }
 
@@ -3274,6 +3316,7 @@ class _PlayerScreenState extends State<PlayerScreen>
               IgnorePointer(
                 child: RectReporter(
                   child: Video(
+                    pauseUponEnteringBackgroundMode: !PlatformEnv.isIOS,
                     controller: hub.video,
                     controls: NoVideoControls,
                     fit: zoomFits[prefs.zoom],
@@ -5455,6 +5498,7 @@ class _SeekBarState extends State<SeekBar> {
         children: [
           if (_previewCtrl != null)
             Video(
+              pauseUponEnteringBackgroundMode: !PlatformEnv.isIOS,
               controller: _previewCtrl!,
               controls: NoVideoControls,
               fill: Colors.black,
