@@ -2823,92 +2823,153 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   Future<void> _openCast() async {
     final cast = CastService.instance;
-    final devices = await cast.fetchSameWifiDevices();
-    if (!mounted) return;
+    unawaited(cast.start());
+    var loading = true;
+    var devices = <String>[];
+    var startedFetch = false;
+
     final choice = await showDialog<String>(
       context: context,
       barrierColor: Colors.black38,
-      builder: (ctx) => Dialog(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(26),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-            child: Container(
-              width: 380,
-              padding: const EdgeInsets.fromLTRB(24, 22, 24, 20),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(26),
-                gradient: _glassGradient,
-                border: Border.all(color: _glassBorder, width: 1.4),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(children: [
-                    Expanded(
-                        child:
-                            Text('Cast to a device', style: displayStyle(19))),
-                    IconButton(
-                      onPressed: () => Navigator.pop(ctx),
-                      icon: const Icon(Icons.close_rounded, size: 20),
-                    ),
-                  ]),
-                  const SizedBox(height: 12),
-                  if (devices.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: Text('No devices are online right now.',
-                          style: bodyStyle(14, color: Colors.white70)),
-                    ),
-                  for (final d in devices)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(14),
-                        onTap: () => Navigator.pop(ctx, d),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 13),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withAlpha(55),
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: Colors.white24),
-                          ),
-                          child: Row(children: [
-                            const Icon(Icons.cast_rounded, size: 20),
-                            const SizedBox(width: 12),
-                            Text(d,
-                                style: bodyStyle(15, weight: FontWeight.w700)),
-                          ]),
-                        ),
-                      ),
-                    ),
-                  InkWell(
-                    borderRadius: BorderRadius.circular(14),
-                    onTap: () => Navigator.pop(ctx, '_stop'),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 16, vertical: 13),
-                      decoration: BoxDecoration(
-                        color: const Color(0x663A1010),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: Colors.redAccent),
-                      ),
-                      child: Text('Stop casting',
-                          textAlign: TextAlign.center,
-                          style: bodyStyle(15,
-                              weight: FontWeight.w800,
-                              color: Colors.redAccent)),
-                    ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) {
+          if (!startedFetch) {
+            startedFetch = true;
+            cast.fetchSameWifiDevices().then((found) {
+              if (ctx.mounted) {
+                setD(() {
+                  devices = found;
+                  loading = false;
+                });
+              }
+            });
+          }
+          return Dialog(
+            backgroundColor: Colors.transparent,
+            elevation: 0,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(26),
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                child: Container(
+                  width: 380,
+                  padding: const EdgeInsets.fromLTRB(24, 22, 24, 20),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(26),
+                    gradient: _glassGradient,
+                    border: Border.all(color: _glassBorder, width: 1.4),
                   ),
-                ],
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(children: [
+                        Expanded(
+                            child: Text('Cast to a device',
+                                style: displayStyle(19))),
+                        IconButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          icon: const Icon(Icons.close_rounded, size: 20),
+                        ),
+                      ]),
+                      const SizedBox(height: 12),
+                      if (loading)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 18),
+                          child: Column(
+                            children: [
+                              const SizedBox(
+                                width: 26,
+                                height: 26,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2.6, color: _accent),
+                              ),
+                              const SizedBox(height: 12),
+                              Text('Looking for devices...',
+                                  style: bodyStyle(14,
+                                      weight: FontWeight.w700,
+                                      color: Colors.white)),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Make sure your device is connected to the same Wi-Fi.',
+                                textAlign: TextAlign.center,
+                                style: bodyStyle(12.5, color: Colors.white70),
+                              ),
+                            ],
+                          ),
+                        )
+                      else ...[
+                        if (devices.isEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 14),
+                            child: Column(
+                              children: [
+                                Text('No devices found nearby.',
+                                    style: bodyStyle(14,
+                                        weight: FontWeight.w700,
+                                        color: Colors.white)),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Make sure your device is connected to the same Wi-Fi.',
+                                  textAlign: TextAlign.center,
+                                  style: bodyStyle(12.5, color: Colors.white70),
+                                ),
+                              ],
+                            ),
+                          ),
+                        for (final d in devices)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: () => Navigator.pop(ctx, d),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 16, vertical: 13),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withAlpha(55),
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(color: Colors.white24),
+                                ),
+                                child: Row(children: [
+                                  const Icon(Icons.cast_rounded, size: 20),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Text(d,
+                                        style: bodyStyle(15,
+                                            weight: FontWeight.w700)),
+                                  ),
+                                ]),
+                              ),
+                            ),
+                          ),
+                      ],
+                      if (cast.isCasting)
+                        InkWell(
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: () => Navigator.pop(ctx, '_stop'),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 13),
+                            decoration: BoxDecoration(
+                              color: const Color(0x663A1010),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: Colors.redAccent),
+                            ),
+                            child: Text('Stop casting',
+                                textAlign: TextAlign.center,
+                                style: bodyStyle(15,
+                                    weight: FontWeight.w800,
+                                    color: Colors.redAccent)),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
     if (choice == null) return;
@@ -4394,8 +4455,9 @@ class _EpisodeDrawerState extends State<_EpisodeDrawer> {
   Widget _card_(Episode e) {
     final hub = widget.hub;
     final item = widget.item;
-    final isPhone = MediaQuery.of(context).size.width < 780;
-    final cardW = isPhone ? 142.0 : _card;
+    final isPhone =
+        !PlatformEnv.isDesktop || MediaQuery.of(context).size.width < 780;
+    final cardW = isPhone ? 112.0 : _card;
     e.loadRuntime(item);
     final current = e == hub.episode;
     final parts = splitEpisode(e.name);
@@ -4410,15 +4472,16 @@ class _EpisodeDrawerState extends State<_EpisodeDrawer> {
             Container(
               height: cardW * 9 / 16,
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(isPhone ? 11 : 16),
                 border: Border.all(
                     color: current
                         ? AppColors.primary
                         : Colors.white.withAlpha(30),
-                    width: current ? 3 : 1),
+                    width: current ? (isPhone ? 2 : 3) : 1),
               ),
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(current ? 13 : 15),
+                borderRadius: BorderRadius.circular(
+                    current ? (isPhone ? 9 : 13) : (isPhone ? 10 : 15)),
                 child: Stack(fit: StackFit.expand, children: [
                   const ColoredBox(color: AppColors.line),
                   Image.network(
@@ -4433,51 +4496,58 @@ class _EpisodeDrawerState extends State<_EpisodeDrawer> {
                   ),
                   if (current)
                     Positioned(
-                      left: 10,
-                      top: 10,
+                      left: isPhone ? 6 : 10,
+                      top: isPhone ? 6 : 10,
                       child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 9, vertical: 4),
+                        padding: EdgeInsets.symmetric(
+                            horizontal: isPhone ? 6 : 9,
+                            vertical: isPhone ? 2 : 4),
                         decoration: BoxDecoration(
                             color: AppColors.primary,
-                            borderRadius: BorderRadius.circular(8)),
+                            borderRadius:
+                                BorderRadius.circular(isPhone ? 6 : 8)),
                         child: Text('PLAYING',
-                            style: bodyStyle(11, weight: FontWeight.w900)),
+                            style: bodyStyle(isPhone ? 8.5 : 11,
+                                weight: FontWeight.w900)),
                       ),
                     ),
                   Positioned(
-                    right: 10,
-                    bottom: 10,
+                    right: isPhone ? 6 : 10,
+                    bottom: isPhone ? 6 : 10,
                     child: ValueListenableBuilder<int?>(
                       valueListenable: e.seconds,
                       builder: (_, s, __) => s == null
                           ? const SizedBox.shrink()
                           : Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 9, vertical: 4),
+                              padding: EdgeInsets.symmetric(
+                                  horizontal: isPhone ? 6 : 9,
+                                  vertical: isPhone ? 2 : 4),
                               decoration: BoxDecoration(
                                   color: Colors.black.withAlpha(185),
-                                  borderRadius: BorderRadius.circular(8)),
+                                  borderRadius:
+                                      BorderRadius.circular(isPhone ? 6 : 8)),
                               child: Text(formatRuntime(s),
-                                  style:
-                                      bodyStyle(12.5, weight: FontWeight.w800)),
+                                  style: bodyStyle(isPhone ? 9.5 : 12.5,
+                                      weight: FontWeight.w800)),
                             ),
                     ),
                   ),
                 ]),
               ),
             ),
-            SizedBox(height: isPhone ? 6 : 10),
+            SizedBox(height: isPhone ? 4 : 10),
             if (parts.label.isNotEmpty)
               Text(parts.label,
-                  style: bodyStyle(isPhone ? 10.5 : 12.5,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: bodyStyle(isPhone ? 9.5 : 12.5,
                       weight: FontWeight.w800, color: AppColors.primary)),
-            const SizedBox(height: 2),
+            const SizedBox(height: 1),
             Text(parts.title,
                 maxLines: isPhone ? 1 : 2,
                 overflow: TextOverflow.ellipsis,
-                style: bodyStyle(isPhone ? 12.5 : 15,
-                    weight: FontWeight.w700, height: 1.2)),
+                style: bodyStyle(isPhone ? 11 : 15,
+                    weight: FontWeight.w700, height: 1.15)),
           ]),
         ),
       ),

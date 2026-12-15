@@ -55,8 +55,8 @@ final class PalmVibePipManager: NSObject,
     super.init()
     NotificationCenter.default.addObserver(
       self,
-      selector: #selector(onWillResignActive),
-      name: UIApplication.willResignActiveNotification,
+      selector: #selector(onDidEnterBackground),
+      name: UIApplication.didEnterBackgroundNotification,
       object: nil
     )
     NotificationCenter.default.addObserver(
@@ -178,7 +178,7 @@ final class PalmVibePipManager: NSObject,
     pushCurrentFrame()
   }
 
-  @objc private func onWillResignActive() {
+  @objc private func onDidEnterBackground() {
     guard hasMedia && isPlaying else { return }
     ensureSetup()
     pushCurrentFrame()
@@ -188,6 +188,8 @@ final class PalmVibePipManager: NSObject,
   }
 
   @objc private func onDidBecomeActive() {
+    stopLoop()
+    channel.invokeMethod("pipState", arguments: false)
     if pipController?.isPictureInPictureActive == true {
       pipController?.stopPictureInPicture()
     }

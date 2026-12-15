@@ -3,7 +3,7 @@
 ; ============================================================================
 
 #define MyAppName "Palm Vibe"
-#define MyAppVersion "1.0.10"
+#define MyAppVersion "1.1.1"
 #define MyAppPublisher "Palm Vibe"
 #define MyAppExeName "palm_vibe.exe"
 #define MyAppId "{{8F4B9A2E-6C3D-4E1B-9A7F-2D5C8E1B4A90}"
