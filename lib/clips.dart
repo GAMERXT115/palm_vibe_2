@@ -35,7 +35,7 @@ import 'package:window_manager/window_manager.dart';
 import 'api.dart';
 import 'player.dart';
 import 'login.dart' show SessionGate;
-import 'social.dart' show SocialAvatar, SocialService;
+import 'social.dart' show SavedSticker, SocialAvatar, SocialService;
 import 'widgets.dart';
 
 const Color _accent = Color(0xFFE040FB);
@@ -155,7 +155,8 @@ final ValueNotifier<int> storiesVersion = ValueNotifier(0);
 /// All currently loaded stories so avatars across the app can show a story ring.
 final ValueNotifier<List<Story>> activeStories = ValueNotifier(const []);
 final ValueNotifier<bool> clipViewerOpen = ValueNotifier(false);
-final ValueNotifier<Set<String>> watchedStoryIds = ValueNotifier<Set<String>>(const {});
+final ValueNotifier<Set<String>> watchedStoryIds =
+    ValueNotifier<Set<String>>(const {});
 void markStoryWatched(String id) {
   if (id.isEmpty || watchedStoryIds.value.contains(id)) return;
   watchedStoryIds.value = {...watchedStoryIds.value, id};
@@ -415,9 +416,10 @@ Future<int?> pickFriendAndSend(
     for (final f in svc.friends)
       if (!f.unknown) f
   ];
+  final presetMsg = '${payload['message'] ?? ''}'.trim();
+  final hasPresetMsg = presetMsg.isNotEmpty;
   final searchCtl = TextEditingController();
-  final msgCtl =
-      TextEditingController(text: '${payload['message'] ?? ''}'.trim());
+  final msgCtl = TextEditingController();
   final selected = <String>{};
   final res = await showDialog<({List<String> recipients, String message})>(
     context: context,
@@ -439,7 +441,7 @@ Future<int?> pickFriendAndSend(
           if (!canSend) return;
           Navigator.pop(ctx, (
             recipients: selected.toList(),
-            message: msgCtl.text.trim(),
+            message: hasPresetMsg ? presetMsg : msgCtl.text.trim(),
           ));
         }
 
@@ -599,10 +601,11 @@ Future<int?> pickFriendAndSend(
                           },
                         ),
                       ),
-                    if (hasSelection) ...[
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
+                    const SizedBox(height: 12),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        if (hasSelection && !hasPresetMsg) ...[
                           Expanded(
                             child: TextField(
                               controller: msgCtl,
@@ -629,34 +632,68 @@ Future<int?> pickFriendAndSend(
                             ),
                           ),
                           const SizedBox(width: 8),
-                          FilledButton(
-                            onPressed: canSend ? submit : null,
-                            style: FilledButton.styleFrom(
-                              backgroundColor: _accent,
-                              disabledBackgroundColor:
-                                  Colors.white.withAlpha(28),
-                              foregroundColor: Colors.white,
-                              disabledForegroundColor: Colors.white38,
-                              padding: EdgeInsets.symmetric(
-                                horizontal: multi ? 14 : 12,
-                                vertical: 12,
-                              ),
-                              minimumSize: const Size(44, 42),
-                              shape: RoundedRectangleBorder(
+                        ],
+                        MouseRegion(
+                          cursor: canSend
+                              ? SystemMouseCursors.click
+                              : SystemMouseCursors.basic,
+                          child: GestureDetector(
+                            onTap: canSend ? submit : null,
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 240),
+                              curve: Curves.easeOutCubic,
+                              width: multi ? 136 : 44,
+                              height: 42,
+                              decoration: BoxDecoration(
+                                color: canSend
+                                    ? _accent
+                                    : Colors.white.withAlpha(22),
                                 borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: canSend
+                                      ? Colors.white.withAlpha(70)
+                                      : Colors.white.withAlpha(24),
+                                ),
+                              ),
+                              alignment: Alignment.center,
+                              child: AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 220),
+                                switchInCurve: Curves.easeOutBack,
+                                switchOutCurve: Curves.easeIn,
+                                transitionBuilder: (child, anim) =>
+                                    FadeTransition(
+                                  opacity: anim,
+                                  child: ScaleTransition(
+                                      scale: anim, child: child),
+                                ),
+                                child: multi
+                                    ? FittedBox(
+                                        key: const ValueKey('multi'),
+                                        fit: BoxFit.scaleDown,
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 10),
+                                          child: Text(
+                                            'Send separately',
+                                            style: bodyStyle(12.5,
+                                                weight: FontWeight.w800),
+                                          ),
+                                        ),
+                                      )
+                                    : Icon(
+                                        Icons.send_rounded,
+                                        key: const ValueKey('single'),
+                                        size: 19,
+                                        color: canSend
+                                            ? Colors.white
+                                            : Colors.white38,
+                                      ),
                               ),
                             ),
-                            child: multi
-                                ? Text(
-                                    'Send separately',
-                                    style:
-                                        bodyStyle(12.5, weight: FontWeight.w800),
-                                  )
-                                : const Icon(Icons.send_rounded, size: 19),
                           ),
-                        ],
-                      ),
-                    ],
+                        ),
+                      ],
+                    ),
                   ],
                 ),
               ),
@@ -1044,29 +1081,29 @@ Future<void> openClipEditor(BuildContext context) async {
   String? posted;
   try {
     posted = await showGeneralDialog<String>(
-    context: context,
-    barrierDismissible: false,
-    barrierLabel: 'Clip',
-    barrierColor: Colors.black87,
-    transitionDuration: const Duration(milliseconds: 220),
-    pageBuilder: (_, __, ___) => ClipEditor(
-      category: hub.item!.category,
-      path: hub.currentPath,
-      title: hub.title,
-      previewUrl: hub.isLocal
-          ? hub.localFile!
-          : Api.instance.streamUrl(hub.item!.category, hub.currentPath),
-      position: hub.position.value.inMilliseconds / 1000,
-      duration: hub.duration.inMilliseconds / 1000,
-    ),
-    transitionBuilder: (_, a, __, child) => FadeTransition(
-      opacity: CurvedAnimation(parent: a, curve: Curves.easeOut),
-      child: ScaleTransition(
-          scale: Tween(begin: 0.96, end: 1.0)
-              .animate(CurvedAnimation(parent: a, curve: Curves.easeOutCubic)),
-          child: child),
-    ),
-  );
+      context: context,
+      barrierDismissible: false,
+      barrierLabel: 'Clip',
+      barrierColor: Colors.black87,
+      transitionDuration: const Duration(milliseconds: 220),
+      pageBuilder: (_, __, ___) => ClipEditor(
+        category: hub.item!.category,
+        path: hub.currentPath,
+        title: hub.title,
+        previewUrl: hub.isLocal
+            ? hub.localFile!
+            : Api.instance.streamUrl(hub.item!.category, hub.currentPath),
+        position: hub.position.value.inMilliseconds / 1000,
+        duration: hub.duration.inMilliseconds / 1000,
+      ),
+      transitionBuilder: (_, a, __, child) => FadeTransition(
+        opacity: CurvedAnimation(parent: a, curve: Curves.easeOut),
+        child: ScaleTransition(
+            scale: Tween(begin: 0.96, end: 1.0).animate(
+                CurvedAnimation(parent: a, curve: Curves.easeOutCubic)),
+            child: child),
+      ),
+    );
   } finally {
     hub.clipEditorOpen = false;
   }
@@ -1109,10 +1146,12 @@ class _ClipEditorState extends State<ClipEditor> {
   late double _end;
   double _now = 0;
   bool _dragging = false;
+  bool _scrubbingHead = false;
   bool _dropping = false;
   bool _busy = false;
   bool _playing = true;
   bool _muted = false;
+  bool _stickerTrayOpen = false;
   bool _resume = true;
   DateTime _lastSeek = DateTime.fromMillisecondsSinceEpoch(0);
   StreamSubscription<Duration>? _posSub;
@@ -1134,7 +1173,9 @@ class _ClipEditorState extends State<ClipEditor> {
   }
 
   bool _onEditorKey(KeyEvent event) {
-    if ((event is! KeyDownEvent && event is! KeyRepeatEvent) || !mounted) return false;
+    if ((event is! KeyDownEvent && event is! KeyRepeatEvent) || !mounted) {
+      return false;
+    }
     if (!(ModalRoute.of(context)?.isCurrent ?? true)) return false;
     if (_isTyping) return false;
 
@@ -1149,12 +1190,16 @@ class _ClipEditorState extends State<ClipEditor> {
         return true;
       }
     }
-    if (key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.arrowRight) {
+    if (key == LogicalKeyboardKey.arrowLeft ||
+        key == LogicalKeyboardKey.arrowRight) {
       final forward = key == LogicalKeyboardKey.arrowRight;
       if (_playing) _p.pause();
       final native = _p.platform;
       if (native is NativePlayer) {
-        try { (native as dynamic).command([forward ? 'frame-step' : 'frame-back-step']); } catch (_) {}
+        try {
+          (native as dynamic)
+              .command([forward ? 'frame-step' : 'frame-back-step']);
+        } catch (_) {}
         Future.delayed(const Duration(milliseconds: 40), () {
           if (!mounted) return;
           final s = (_p.state.position.inMilliseconds / 1000.0)
@@ -1164,8 +1209,9 @@ class _ClipEditorState extends State<ClipEditor> {
         });
       } else {
         const frameSec = 1.0 / 24.0;
-        final target =
-            (_now + (forward ? frameSec : -frameSec)).clamp(_start, _end).toDouble();
+        final target = (_now + (forward ? frameSec : -frameSec))
+            .clamp(_start, _end)
+            .toDouble();
         _seekTo(target);
         setState(() => _now = target);
       }
@@ -1414,6 +1460,153 @@ class _ClipEditorState extends State<ClipEditor> {
     await _addImageFile(p);
   }
 
+  void _addStickerOverlay(SavedSticker st) {
+    SocialService.instance.bumpRecentSticker(st.url);
+    final o = ClipOverlay.image(url: st.url);
+    setState(() {
+      _overlays.add(o);
+      _sel = o;
+      _stickerTrayOpen = false;
+    });
+  }
+
+  Widget _clipStickerTile(SavedSticker st) {
+    final fullUrl = st.url.startsWith('http')
+        ? st.url
+        : Api.instance.uri(st.url).toString();
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _addStickerOverlay(st),
+        child: Container(
+          padding: const EdgeInsets.all(6),
+          decoration: BoxDecoration(
+            color: Colors.black.withAlpha(70),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: Colors.white.withAlpha(28)),
+          ),
+          child: Image.network(fullUrl,
+              headers: Api.instance.headers,
+              fit: BoxFit.contain,
+              errorBuilder: (_, __, ___) => const Icon(
+                  Icons.broken_image_outlined,
+                  size: 18,
+                  color: Colors.white38)),
+        ),
+      ),
+    );
+  }
+
+  Widget _clipStickerGrid({double? height}) {
+    final svc = SocialService.instance;
+    return ListenableBuilder(
+      listenable: svc,
+      builder: (context, _) {
+        final recent = svc.recentStickers.take(19).toList();
+        final favs = svc.stickers;
+        final isPhone = MediaQuery.of(context).size.width < 780;
+        return Container(
+          height: height,
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+          decoration: BoxDecoration(
+            color: Colors.white.withAlpha(14),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: _accent.withAlpha(95)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Flexible(
+                child: SingleChildScrollView(
+                  physics: const BouncingScrollPhysics(
+                      parent: AlwaysScrollableScrollPhysics()),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (recent.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 5),
+                          child: Text('RECENT',
+                              style: bodyStyle(9.5,
+                                      weight: FontWeight.w800,
+                                      color: Colors.white54)
+                                  .copyWith(letterSpacing: 1.1)),
+                        ),
+                      GridView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: isPhone ? 5 : 6,
+                          mainAxisSpacing: 6,
+                          crossAxisSpacing: 6,
+                        ),
+                        itemCount: recent.length + 1,
+                        itemBuilder: (_, i) {
+                          if (i == 0) {
+                            return GestureDetector(
+                              onTap: () async {
+                                setState(() => _stickerTrayOpen = false);
+                                await _pickImage();
+                              },
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  color: _accent.withAlpha(35),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border:
+                                      Border.all(color: _accent.withAlpha(140)),
+                                ),
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    const Icon(Icons.add_rounded,
+                                        size: 20, color: Colors.white),
+                                    Text('New',
+                                        style: bodyStyle(10,
+                                            weight: FontWeight.w800)),
+                                  ],
+                                ),
+                              ),
+                            );
+                          }
+                          return _clipStickerTile(recent[i - 1]);
+                        },
+                      ),
+                      if (favs.isNotEmpty) ...[
+                        const Divider(height: 14, color: Colors.white24),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 5),
+                          child: Text('FAVORITES (${favs.length})',
+                              style: bodyStyle(9.5,
+                                      weight: FontWeight.w800,
+                                      color: Colors.white54)
+                                  .copyWith(letterSpacing: 1.1)),
+                        ),
+                        GridView.builder(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          gridDelegate:
+                              SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: isPhone ? 5 : 6,
+                            mainAxisSpacing: 6,
+                            crossAxisSpacing: 6,
+                          ),
+                          itemCount: favs.length,
+                          itemBuilder: (_, i) => _clipStickerTile(favs[i]),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   void _toast(String m) => SocialService.instance.toast(m);
 
   // ----------------------------------------------------------------- output
@@ -1502,16 +1695,19 @@ class _ClipEditorState extends State<ClipEditor> {
           onPressed: _busy ? null : () => Navigator.pop(context),
           icon: Icon(Icons.close_rounded, size: isPhone ? 20 : 24)),
     ]);
-    final timeLabels = Row(children: [
-      Text(_fmt(_start),
-          style: bodyStyle(isPhone ? 11 : 13, color: AppColors.textDim)),
-      const Spacer(),
-      Text('${len.round()}s clip (max ${kClipMax.round()}s)',
-          style: bodyStyle(isPhone ? 11 : 13, weight: FontWeight.w800)),
-      const Spacer(),
-      Text(_fmt(_end),
-          style: bodyStyle(isPhone ? 11 : 13, color: AppColors.textDim)),
-    ]);
+    final timeLabels = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 48),
+      child: Row(children: [
+        Text(_fmt(_start),
+            style: bodyStyle(isPhone ? 11 : 13, color: AppColors.textDim)),
+        const Spacer(),
+        Text('${len.round()}s clip (max ${kClipMax.round()}s)',
+            style: bodyStyle(isPhone ? 11 : 13, weight: FontWeight.w800)),
+        const Spacer(),
+        Text(_fmt(_end),
+            style: bodyStyle(isPhone ? 11 : 13, color: AppColors.textDim)),
+      ]),
+    );
 
     return Material(
       color: Colors.transparent,
@@ -1530,7 +1726,8 @@ class _ClipEditorState extends State<ClipEditor> {
             },
             child: Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1000, maxHeight: 820),
+                constraints:
+                    const BoxConstraints(maxWidth: 1000, maxHeight: 820),
                 child: Padding(
                   padding: EdgeInsets.all(isPhone ? 6 : 24),
                   child: ClipRRect(
@@ -1541,7 +1738,8 @@ class _ClipEditorState extends State<ClipEditor> {
                         padding: EdgeInsets.all(isPhone ? 10 : 22),
                         decoration: BoxDecoration(
                           color: const Color(0xE6101015),
-                          borderRadius: BorderRadius.circular(isPhone ? 18 : 28),
+                          borderRadius:
+                              BorderRadius.circular(isPhone ? 18 : 28),
                           border: Border.all(color: Colors.white.withAlpha(60)),
                         ),
                         child: isLandscapePhone
@@ -1561,16 +1759,44 @@ class _ClipEditorState extends State<ClipEditor> {
                                       children: [
                                         header,
                                         _tools(),
-                                        Column(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            const SizedBox(height: 14),
-                                            _trimBar(),
-                                            const SizedBox(height: 4),
-                                            timeLabels,
-                                          ],
+                                        Expanded(
+                                          child: Padding(
+                                            padding:
+                                                const EdgeInsets.only(top: 6),
+                                            child: AnimatedSwitcher(
+                                              duration: const Duration(
+                                                  milliseconds: 220),
+                                              child: _stickerTrayOpen
+                                                  ? KeyedSubtree(
+                                                      key: const ValueKey(
+                                                          'stickers_land'),
+                                                      child: _clipStickerGrid(),
+                                                    )
+                                                  : Column(
+                                                      key: const ValueKey(
+                                                          'controls_land'),
+                                                      mainAxisAlignment:
+                                                          MainAxisAlignment
+                                                              .spaceBetween,
+                                                      children: [
+                                                        Column(
+                                                          mainAxisSize:
+                                                              MainAxisSize.min,
+                                                          children: [
+                                                            const SizedBox(
+                                                                height: 14),
+                                                            _trimBar(),
+                                                            const SizedBox(
+                                                                height: 4),
+                                                            timeLabels,
+                                                          ],
+                                                        ),
+                                                        _actions(),
+                                                      ],
+                                                    ),
+                                            ),
+                                          ),
                                         ),
-                                        _actions(),
                                       ],
                                     ),
                                   ),
@@ -1582,12 +1808,29 @@ class _ClipEditorState extends State<ClipEditor> {
                                 Expanded(child: Center(child: _stage())),
                                 SizedBox(height: isPhone ? 6 : 12),
                                 _tools(),
-                                SizedBox(height: isPhone ? 14 : 22),
-                                _trimBar(),
-                                const SizedBox(height: 4),
-                                timeLabels,
-                                SizedBox(height: isPhone ? 8 : 14),
-                                _actions(),
+                                AnimatedSwitcher(
+                                  duration: const Duration(milliseconds: 220),
+                                  child: _stickerTrayOpen
+                                      ? Padding(
+                                          key: const ValueKey('stickers_port'),
+                                          padding:
+                                              const EdgeInsets.only(top: 8),
+                                          child: _clipStickerGrid(
+                                              height: isPhone ? 165 : 220),
+                                        )
+                                      : Column(
+                                          key: const ValueKey('controls_port'),
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            SizedBox(height: isPhone ? 14 : 22),
+                                            _trimBar(),
+                                            const SizedBox(height: 4),
+                                            timeLabels,
+                                            SizedBox(height: isPhone ? 8 : 14),
+                                            _actions(),
+                                          ],
+                                        ),
+                                ),
                               ]),
                       ),
                     ),
@@ -1625,18 +1868,6 @@ class _ClipEditorState extends State<ClipEditor> {
               onChanged: () => setState(() {}),
             ),
           ),
-          if (_overlays.isEmpty)
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 12,
-              child: IgnorePointer(
-                child: Center(
-                  child: Text('Drop an image here to add it',
-                      style: bodyStyle(12.5, color: Colors.white54)),
-                ),
-              ),
-            ),
           if (_dropping)
             ColoredBox(
               color: Colors.black54,
@@ -1658,62 +1889,6 @@ class _ClipEditorState extends State<ClipEditor> {
     return SizedBox(
       height: isPhone ? 38 : 44,
       child: Row(children: [
-        Expanded(
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(children: [
-      IconButton(
-          tooltip: 'Add text',
-          onPressed: _addText,
-          style: IconButton.styleFrom(
-            backgroundColor: Colors.white12,
-            foregroundColor: Colors.white,
-          ),
-          icon: const Icon(Icons.text_fields_rounded)),
-      const SizedBox(width: 6),
-      IconButton(
-          tooltip: 'Add image',
-          onPressed: _pickImage,
-          style: IconButton.styleFrom(
-            backgroundColor: Colors.white12,
-            foregroundColor: Colors.white,
-          ),
-          icon: const Icon(Icons.image_outlined)),
-      const SizedBox(width: 14),
-      if (s != null) ...[
-        if (s.isText)
-          IconButton(
-              tooltip: 'Edit text',
-              onPressed: () => _addText(s),
-              icon: const Icon(Icons.edit_rounded)),
-        // the angle box sits here, next to the editing tools, not on the video
-        const Tooltip(
-          message: 'Rotation (drag the knob on the item, or type a number)',
-          child: Icon(Icons.rotate_right_rounded, size: 18),
-        ),
-        const SizedBox(width: 6),
-        _DegField(
-          key: ObjectKey(s),
-          degrees: deg,
-          onSubmit: (v) => setState(() => s.rotation = v * math.pi / 180),
-        ),
-        const SizedBox(width: 6),
-        const Tooltip(
-          message: 'Resize: drag a corner or an edge of the item',
-          child: Icon(Icons.open_in_full_rounded, size: 18),
-        ),
-        IconButton(
-            tooltip: 'Delete',
-            onPressed: () => setState(() {
-                  _overlays.remove(s);
-                  _sel = null;
-                }),
-            icon: const Icon(Icons.delete_outline_rounded,
-                color: Colors.redAccent)),
-      ],
-            ]),
-          ),
-        ),
         IconButton(
             visualDensity:
                 isPhone ? VisualDensity.compact : VisualDensity.standard,
@@ -1733,6 +1908,85 @@ class _ClipEditorState extends State<ClipEditor> {
             icon: Icon(
                 _muted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
                 size: isPhone ? 20 : 24)),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(children: [
+                if (s != null) ...[
+                  if (s.isText)
+                    IconButton(
+                        tooltip: 'Edit text',
+                        onPressed: () => _addText(s),
+                        icon: const Icon(Icons.edit_rounded)),
+                  const Tooltip(
+                    message:
+                        'Rotation (drag the knob on the item, or type a number)',
+                    child: Icon(Icons.rotate_right_rounded, size: 18),
+                  ),
+                  const SizedBox(width: 6),
+                  _DegField(
+                    key: ObjectKey(s),
+                    degrees: deg,
+                    onSubmit: (v) =>
+                        setState(() => s.rotation = v * math.pi / 180),
+                  ),
+                  IconButton(
+                      tooltip: 'Delete',
+                      onPressed: () => setState(() {
+                            _overlays.remove(s);
+                            _sel = null;
+                          }),
+                      icon: const Icon(Icons.delete_outline_rounded,
+                          color: Colors.redAccent)),
+                  const SizedBox(width: 10),
+                ],
+                IconButton(
+                    tooltip: 'Add text',
+                    onPressed: _addText,
+                    style: IconButton.styleFrom(
+                      backgroundColor: Colors.white12,
+                      foregroundColor: Colors.white,
+                    ),
+                    icon: const Icon(Icons.text_fields_rounded)),
+                const SizedBox(width: 6),
+                IconButton(
+                    tooltip: 'Add image',
+                    onPressed: _pickImage,
+                    style: IconButton.styleFrom(
+                      backgroundColor: Colors.white12,
+                      foregroundColor: Colors.white,
+                    ),
+                    icon: const Icon(Icons.image_outlined)),
+                const SizedBox(width: 6),
+                IconButton(
+                    tooltip:
+                        _stickerTrayOpen ? 'Close stickers' : 'Add sticker',
+                    onPressed: () {
+                      setState(() => _stickerTrayOpen = !_stickerTrayOpen);
+                      if (_stickerTrayOpen &&
+                          SocialService.instance.stickers.isEmpty &&
+                          SocialService.instance.recentStickers.isEmpty) {
+                        unawaited(SocialService.instance.loadStickers());
+                      }
+                    },
+                    style: IconButton.styleFrom(
+                      backgroundColor: _stickerTrayOpen
+                          ? _accent.withAlpha(90)
+                          : Colors.white12,
+                      foregroundColor: Colors.white,
+                    ),
+                    icon: Icon(
+                        _stickerTrayOpen
+                            ? Icons.close_rounded
+                            : Icons.sticky_note_2_rounded,
+                        color: _stickerTrayOpen ? _accent : Colors.white)),
+              ]),
+            ),
+          ),
+        ),
       ]),
     );
   }
@@ -1741,12 +1995,12 @@ class _ClipEditorState extends State<ClipEditor> {
   /// drag the middle to slide the whole clip along (same length).
   Widget _trimBar() {
     final isPhone = MediaQuery.of(context).size.width < 780;
+    final pillAreaH = isPhone ? 34.0 : 28.0;
+    final barH = isPhone ? 38.0 : 50.0;
     return SizedBox(
-      height: isPhone ? 38 : 50,
+      height: barH + pillAreaH,
       child: LayoutBuilder(builder: (context, c) {
-        // Side room, so a line sitting at either end of the bar is still fully
-        // inside this widget (a half that hangs outside cannot be grabbed).
-        const pad = 16.0;
+        const pad = 48.0;
         final tw = math.max(1.0, c.maxWidth - pad * 2);
         final span = math.max(1.0, _winEnd - _winStart);
         double px(double s) => pad + (s - _winStart) / span * tw;
@@ -1756,7 +2010,7 @@ class _ClipEditorState extends State<ClipEditor> {
         Widget handle({required bool isStart}) {
           return Positioned(
             left: px(isStart ? _start : _end) - hw / 2,
-            top: 0,
+            top: pillAreaH,
             bottom: 0,
             width: hw,
             child: MouseRegion(
@@ -1796,7 +2050,7 @@ class _ClipEditorState extends State<ClipEditor> {
           Positioned(
             left: pad,
             right: pad,
-            top: 10,
+            top: pillAreaH + 10,
             bottom: 10,
             child: Container(
               decoration: BoxDecoration(
@@ -1808,7 +2062,7 @@ class _ClipEditorState extends State<ClipEditor> {
           Positioned(
             left: px(_start),
             width: math.max(0, px(_end) - px(_start)),
-            top: 10,
+            top: pillAreaH + 10,
             bottom: 10,
             child: MouseRegion(
               cursor: SystemMouseCursors.grab,
@@ -1834,27 +2088,85 @@ class _ClipEditorState extends State<ClipEditor> {
           ),
           Positioned(
             left: px(_now) - 1,
-            top: 6,
+            top: pillAreaH + 4,
             bottom: 6,
             width: 2,
             child: const IgnorePointer(child: ColoredBox(color: Colors.white)),
           ),
           Positioned(
-            left: (px(_now) - 34).clamp(0.0, math.max(0.0, c.maxWidth - 68)),
-            top: -18,
-            width: 68,
-            child: IgnorePointer(
-              child: Center(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withAlpha(210),
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: Colors.white38, width: 1),
-                  ),
-                  child: Text(
-                    _fmtFrame(_now),
-                    style: bodyStyle(10.5, weight: FontWeight.w800, color: Colors.white),
+            left: px(_now) - 48,
+            top: 0,
+            width: 96,
+            height: pillAreaH,
+            child: MouseRegion(
+              cursor: SystemMouseCursors.grab,
+              child: Listener(
+                behavior: HitTestBehavior.opaque,
+                onPointerDown: (_) {
+                  setState(() => _scrubbingHead = true);
+                  _trimStart(true);
+                },
+                onPointerMove: (e) {
+                  final next =
+                      (_now + dsec(e.delta.dx)).clamp(_start, _end).toDouble();
+                  setState(() => _now = next);
+                  _seekThrottled(next);
+                },
+                onPointerUp: (_) {
+                  setState(() => _scrubbingHead = false);
+                  _dragging = false;
+                  _seekTo(_now);
+                  if (_resume) _p.play();
+                },
+                onPointerCancel: (_) {
+                  setState(() => _scrubbingHead = false);
+                  _dragging = false;
+                  if (_resume) _p.play();
+                },
+                child: Center(
+                  child: AnimatedScale(
+                    scale: _scrubbingHead ? 1.12 : 1.0,
+                    duration: const Duration(milliseconds: 140),
+                    curve: Curves.easeOutBack,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: BackdropFilter(
+                        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 4, vertical: 2.5),
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [Color(0x3EFFFFFF), Color(0x34E040FB)],
+                            ),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: _scrubbingHead
+                                  ? Colors.white
+                                  : const Color(0x5AFFFFFF),
+                              width: 1.2,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.more_vert_rounded,
+                                  size: 12, color: Colors.white54),
+                              Text(
+                                _fmtFrame(_now),
+                                style: bodyStyle(10.5,
+                                    weight: FontWeight.w800,
+                                    color: Colors.white),
+                              ),
+                              const Icon(Icons.more_vert_rounded,
+                                  size: 12, color: Colors.white54),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -1869,54 +2181,139 @@ class _ClipEditorState extends State<ClipEditor> {
 
   /// One text box, two one-click buttons: the text is the message when it goes to
   /// a friend and the caption when it goes to your story.
+  void _insertCaptionEmoji(String emoji) {
+    final text = _caption.text;
+    final sel = _caption.selection;
+    final start = sel.isValid ? sel.start : text.length;
+    final end = sel.isValid ? sel.end : text.length;
+    final next = text.replaceRange(start, end, emoji);
+    if (next.characters.length > 140) return;
+    _caption.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: start + emoji.length),
+    );
+  }
+
+  Widget _captionEmojiStrip(bool isPhone) {
+    final sz = isPhone ? 28.0 : 32.0;
+    return SizedBox(
+      height: sz,
+      child: ScrollConfiguration(
+        behavior: ScrollConfiguration.of(context).copyWith(
+          scrollbars: false,
+          dragDevices: {
+            PointerDeviceKind.touch,
+            PointerDeviceKind.mouse,
+            PointerDeviceKind.trackpad,
+            PointerDeviceKind.stylus,
+          },
+        ),
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          physics: const BouncingScrollPhysics(
+            parent: AlwaysScrollableScrollPhysics(),
+          ),
+          itemCount: _kClipReactionEmojis.length,
+          separatorBuilder: (_, __) => const SizedBox(width: 5),
+          itemBuilder: (_, i) {
+            final emoji = _kClipReactionEmojis[i];
+            return MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                onTap: () => _insertCaptionEmoji(emoji),
+                child: Container(
+                  width: sz,
+                  height: sz,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withAlpha(14),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white.withAlpha(24)),
+                  ),
+                  child: Text(
+                    emoji,
+                    style: TextStyle(fontSize: isPhone ? 15 : 17, height: 1.1),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
   Widget _actions() {
     final isPhone = MediaQuery.of(context).size.width < 780;
     final btnSz = isPhone ? 40.0 : 48.0;
-    return Row(children: [
-      Expanded(
-        child: TextField(
-          controller: _caption,
-          maxLength: 140,
-          style: bodyStyle(isPhone ? 13 : 14),
-          decoration: InputDecoration(
-            isDense: isPhone,
-            hintText: isPhone
-                ? 'Caption or message...'
-                : 'Add a caption or message (optional)',
-            counterText: '',
-            prefixIcon: Icon(Icons.chat_bubble_outline_rounded,
-                size: isPhone ? 18 : 22),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(children: [
+          Expanded(
+            child: TextField(
+              controller: _caption,
+              maxLength: 140,
+              style: bodyStyle(isPhone ? 13 : 13.5),
+              onTapOutside: (_) => FocusScope.of(context).unfocus(),
+              decoration: InputDecoration(
+                isDense: true,
+                filled: true,
+                fillColor: Colors.white.withAlpha(18),
+                hintText: isPhone
+                    ? 'Caption or message...'
+                    : 'Add a caption or message (optional)',
+                hintStyle:
+                    bodyStyle(isPhone ? 12.5 : 13, color: Colors.white54),
+                counterText: '',
+                contentPadding: EdgeInsets.symmetric(
+                    horizontal: isPhone ? 12 : 14, vertical: isPhone ? 10 : 12),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(18),
+                  borderSide: BorderSide(color: Colors.white.withAlpha(38)),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(18),
+                  borderSide: const BorderSide(color: _accent, width: 1.4),
+                ),
+                prefixIcon: Icon(Icons.chat_bubble_outline_rounded,
+                    size: isPhone ? 18 : 20, color: Colors.white70),
+              ),
+            ),
           ),
-        ),
-      ),
-      SizedBox(width: isPhone ? 8 : 14),
-      if (_busy)
-        const SizedBox(
-            width: 26,
-            height: 26,
-            child: CircularProgressIndicator(strokeWidth: 3, color: _accent))
-      else ...[
-        IconButton(
-          tooltip: 'Send to a friend',
-          onPressed: _send,
-          iconSize: isPhone ? 20 : 24,
-          style: IconButton.styleFrom(
-            minimumSize: Size(btnSz, btnSz),
-            backgroundColor: Colors.white12,
-            foregroundColor: Colors.white,
-          ),
-          icon: const Icon(Icons.send_rounded),
-        ),
-        SizedBox(width: isPhone ? 6 : 8),
-        IconButton.filled(
-          tooltip: 'Add to story',
-          onPressed: _post,
-          iconSize: isPhone ? 22 : 26,
-          style: IconButton.styleFrom(minimumSize: Size(btnSz, btnSz)),
-          icon: const Icon(Icons.add_circle_outline_rounded),
-        ),
+          SizedBox(width: isPhone ? 8 : 14),
+          if (_busy)
+            const SizedBox(
+                width: 26,
+                height: 26,
+                child:
+                    CircularProgressIndicator(strokeWidth: 3, color: _accent))
+          else ...[
+            IconButton(
+              tooltip: 'Send to a friend',
+              onPressed: _send,
+              iconSize: isPhone ? 20 : 24,
+              style: IconButton.styleFrom(
+                minimumSize: Size(btnSz, btnSz),
+                backgroundColor: Colors.white12,
+                foregroundColor: Colors.white,
+              ),
+              icon: const Icon(Icons.send_rounded),
+            ),
+            SizedBox(width: isPhone ? 6 : 8),
+            IconButton.filled(
+              tooltip: 'Add to story',
+              onPressed: _post,
+              iconSize: isPhone ? 22 : 26,
+              style: IconButton.styleFrom(minimumSize: Size(btnSz, btnSz)),
+              icon: const Icon(Icons.add_circle_outline_rounded),
+            ),
+          ],
+        ]),
+        SizedBox(height: isPhone ? 6 : 8),
+        _captionEmojiStrip(isPhone),
       ],
-    ]);
+    );
   }
 }
 
@@ -2251,7 +2648,8 @@ class _StoriesRowState extends State<StoriesRow> {
     return ListenableBuilder(
       listenable: Listenable.merge([SocialService.instance, activeStories]),
       builder: (context, _) {
-        final source = activeStories.value.isNotEmpty ? activeStories.value : _stories;
+        final source =
+            activeStories.value.isNotEmpty ? activeStories.value : _stories;
         final stories = [
           for (final s in source)
             if (_canSee(s)) s
@@ -2554,8 +2952,11 @@ class _StoryWatchBtnState extends State<_StoryWatchBtn> {
         onTap: widget.onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 120),
-          height: widget.filled ? (MediaQuery.of(context).size.width < 780 ? 32 : 44) : (MediaQuery.of(context).size.width < 780 ? 28 : 38),
-          padding: EdgeInsets.symmetric(horizontal: MediaQuery.of(context).size.width < 780 ? 5 : 8),
+          height: widget.filled
+              ? (MediaQuery.of(context).size.width < 780 ? 32 : 44)
+              : (MediaQuery.of(context).size.width < 780 ? 28 : 38),
+          padding: EdgeInsets.symmetric(
+              horizontal: MediaQuery.of(context).size.width < 780 ? 5 : 8),
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: bg,
@@ -2569,7 +2970,10 @@ class _StoryWatchBtnState extends State<_StoryWatchBtn> {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (widget.icon != null) ...[
-                Icon(widget.icon, size: MediaQuery.of(context).size.width < 780 ? (widget.filled ? 18 : 14) : (widget.filled ? 22 : 18)),
+                Icon(widget.icon,
+                    size: MediaQuery.of(context).size.width < 780
+                        ? (widget.filled ? 18 : 14)
+                        : (widget.filled ? 22 : 18)),
                 const SizedBox(width: 6),
               ],
               Flexible(
@@ -2577,7 +2981,10 @@ class _StoryWatchBtnState extends State<_StoryWatchBtn> {
                   widget.label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: bodyStyle(MediaQuery.of(context).size.width < 780 ? (widget.filled ? 12.5 : 10.5) : (widget.filled ? 13.5 : 12.5),
+                  style: bodyStyle(
+                      MediaQuery.of(context).size.width < 780
+                          ? (widget.filled ? 12.5 : 10.5)
+                          : (widget.filled ? 13.5 : 12.5),
                       weight: FontWeight.w800),
                 ),
               ),
@@ -3326,20 +3733,52 @@ class _StoryViewerState extends State<StoryViewer> {
 
   Widget _mobileCommentsPage(Story s) {
     final ids = {for (final c in _comments) c.id};
-    final tops = [for (final c in _comments) if (c.parent.isEmpty || !ids.contains(c.parent)) c];
+    final tops = [
+      for (final c in _comments)
+        if (c.parent.isEmpty || !ids.contains(c.parent)) c
+    ];
     final replies = <String, List<StoryComment>>{};
-    for (final c in _comments) { if (c.parent.isNotEmpty && ids.contains(c.parent)) replies.putIfAbsent(c.parent, () => []).add(c); }
+    for (final c in _comments) {
+      if (c.parent.isNotEmpty && ids.contains(c.parent)) {
+        replies.putIfAbsent(c.parent, () => []).add(c);
+      }
+    }
     final viewers = _mine && _showViewers;
     final cands = _mention == null ? const <String>[] : _mentionCandidates();
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          Expanded(child: Text(viewers ? 'Viewers (${_views.length})' : 'Comments (${_comments.length})', maxLines: 1, overflow: TextOverflow.ellipsis, style: displayStyle(13.5))),
-          if (_mine) ...[_tabChip('Comments', !_showViewers, () => setState(() => _showViewers = false)), const SizedBox(width: 6), _tabChip('Viewers', _showViewers, () { setState(() => _showViewers = true); _loadViews(s); })],
+          Expanded(
+              child: Text(
+                  viewers
+                      ? 'Viewers (${_views.length})'
+                      : 'Comments (${_comments.length})',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: displayStyle(13.5))),
+          if (_mine) ...[
+            _tabChip('Comments', !_showViewers,
+                () => setState(() => _showViewers = false)),
+            const SizedBox(width: 6),
+            _tabChip('Viewers', _showViewers, () {
+              setState(() => _showViewers = true);
+              _loadViews(s);
+            })
+          ],
         ]),
         const SizedBox(height: 8),
-        Expanded(child: viewers ? _viewersList() : _comments.isEmpty ? Center(child: Text('Be the first to comment', style: bodyStyle(13, color: AppColors.textDim))) : ListView(children: [for (final c in tops) ..._thread(c, replies[c.id] ?? const [])])),
+        Expanded(
+            child: viewers
+                ? _viewersList()
+                : _comments.isEmpty
+                    ? Center(
+                        child: Text('Be the first to comment',
+                            style: bodyStyle(13, color: AppColors.textDim)))
+                    : ListView(children: [
+                        for (final c in tops)
+                          ..._thread(c, replies[c.id] ?? const [])
+                      ])),
         if (!viewers) ...[
           if (_replyRoot != null)
             Container(
@@ -3350,7 +3789,8 @@ class _StoryViewerState extends State<StoryViewer> {
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Row(children: [
-                const Icon(Icons.subdirectory_arrow_right_rounded, size: 15, color: _accent),
+                const Icon(Icons.subdirectory_arrow_right_rounded,
+                    size: 15, color: _accent),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text('Replying to $_replyName',
@@ -3383,11 +3823,13 @@ class _StoryViewerState extends State<StoryViewer> {
                       behavior: HitTestBehavior.opaque,
                       onTap: () => _pickMention(n),
                       child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 5),
                         child: Row(children: [
                           SocialAvatar(username: n, size: 22),
                           const SizedBox(width: 8),
-                          Text('@$n', style: bodyStyle(12.5, weight: FontWeight.w700)),
+                          Text('@$n',
+                              style: bodyStyle(12.5, weight: FontWeight.w700)),
                         ]),
                       ),
                     ),
@@ -3402,7 +3844,8 @@ class _StoryViewerState extends State<StoryViewer> {
                 child: Stack(clipBehavior: Clip.none, children: [
                   ClipRRect(
                     borderRadius: BorderRadius.circular(10),
-                    child: Image.memory(_image!, height: 54, width: 72, fit: BoxFit.cover),
+                    child: Image.memory(_image!,
+                        height: 54, width: 72, fit: BoxFit.cover),
                   ),
                   Positioned(
                     right: -8,
@@ -3411,7 +3854,8 @@ class _StoryViewerState extends State<StoryViewer> {
                       onTap: () => setState(() => _image = null),
                       child: Container(
                         padding: const EdgeInsets.all(2),
-                        decoration: const BoxDecoration(color: Colors.black, shape: BoxShape.circle),
+                        decoration: const BoxDecoration(
+                            color: Colors.black, shape: BoxShape.circle),
                         child: const Icon(Icons.close_rounded, size: 14),
                       ),
                     ),
@@ -3420,7 +3864,8 @@ class _StoryViewerState extends State<StoryViewer> {
               ),
             ),
           Row(children: [
-            SocialAvatar(username: Api.instance.username, size: 30, showBadge: false),
+            SocialAvatar(
+                username: Api.instance.username, size: 30, showBadge: false),
             const SizedBox(width: 8),
             Expanded(
               child: TextField(
@@ -3439,10 +3884,13 @@ class _StoryViewerState extends State<StoryViewer> {
                   isDense: true,
                   filled: true,
                   fillColor: Colors.white.withAlpha(18),
-                  hintText: _replyRoot == null ? 'Comment | Tag | Reply' : 'Reply to $_replyName',
+                  hintText: _replyRoot == null
+                      ? 'Comment | Tag | Reply'
+                      : 'Reply to $_replyName',
                   hintStyle: bodyStyle(12.5, color: Colors.white54),
                   counterText: '',
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   enabledBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(18),
                     borderSide: BorderSide(color: Colors.white.withAlpha(38)),
@@ -3459,11 +3907,15 @@ class _StoryViewerState extends State<StoryViewer> {
                   suffixIcon: _sending
                       ? const Padding(
                           padding: EdgeInsets.all(10),
-                          child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                          child: SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2)),
                         )
                       : IconButton(
                           onPressed: _comment,
-                          icon: const Icon(Icons.send_rounded, size: 19, color: _accent),
+                          icon: const Icon(Icons.send_rounded,
+                              size: 19, color: _accent),
                         ),
                 ),
               ),
@@ -3482,7 +3934,8 @@ class _StoryViewerState extends State<StoryViewer> {
           SocialAvatar(username: s.user, size: 30, showBadge: false),
           const SizedBox(width: 8),
           Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(s.user, style: bodyStyle(13, weight: FontWeight.w800)),
               if (s.title.isNotEmpty)
                 Text(s.title,
@@ -3519,13 +3972,22 @@ class _StoryViewerState extends State<StoryViewer> {
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(24),
               color: const Color(0xFF120D1F).withAlpha(205),
-              gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0x36FFFFFF), Color(0x2AE040FB)]),
+              gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0x36FFFFFF), Color(0x2AE040FB)]),
               border: Border.all(color: Colors.white.withAlpha(65), width: 1.2),
             ),
             child: Column(children: [
               Expanded(
                 child: ScrollConfiguration(
-                  behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false, dragDevices: {PointerDeviceKind.touch, PointerDeviceKind.mouse, PointerDeviceKind.trackpad, PointerDeviceKind.stylus}),
+                  behavior: ScrollConfiguration.of(context)
+                      .copyWith(scrollbars: false, dragDevices: {
+                    PointerDeviceKind.touch,
+                    PointerDeviceKind.mouse,
+                    PointerDeviceKind.trackpad,
+                    PointerDeviceKind.stylus
+                  }),
                   child: PageView(
                     controller: _sheetPageCtl,
                     onPageChanged: (p) => setState(() => _sheetPage = p),
@@ -3535,16 +3997,22 @@ class _StoryViewerState extends State<StoryViewer> {
               ),
               Padding(
                 padding: const EdgeInsets.only(top: 6, bottom: 10),
-                child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                child:
+                    Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                   for (var idx = 0; idx < 2; idx++)
                     GestureDetector(
-                      onTap: () => _sheetPageCtl.animateToPage(idx, duration: const Duration(milliseconds: 260), curve: Curves.easeOutCubic),
+                      onTap: () => _sheetPageCtl.animateToPage(idx,
+                          duration: const Duration(milliseconds: 260),
+                          curve: Curves.easeOutCubic),
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 200),
                         margin: const EdgeInsets.symmetric(horizontal: 4),
                         width: _sheetPage == idx ? 18 : 7,
                         height: 7,
-                        decoration: BoxDecoration(borderRadius: BorderRadius.circular(999), color: _sheetPage == idx ? _accent : Colors.white30),
+                        decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(999),
+                            color:
+                                _sheetPage == idx ? _accent : Colors.white30),
                       ),
                     ),
                 ]),
@@ -3646,7 +4114,9 @@ class _StoryViewerState extends State<StoryViewer> {
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         child: Container(
-          padding: EdgeInsets.symmetric(horizontal: MediaQuery.of(context).size.width < 780 ? 10 : 14, vertical: MediaQuery.of(context).size.width < 780 ? 5 : 7),
+          padding: EdgeInsets.symmetric(
+              horizontal: MediaQuery.of(context).size.width < 780 ? 10 : 14,
+              vertical: MediaQuery.of(context).size.width < 780 ? 5 : 7),
           decoration: BoxDecoration(
             color: on ? _accent.withAlpha(70) : Colors.white.withAlpha(14),
             borderRadius: BorderRadius.circular(20),
@@ -3784,8 +4254,8 @@ class _StoryViewerState extends State<StoryViewer> {
         ListenableBuilder(
           listenable: Watchlist.instance,
           builder: (context, _) {
-            final watchItem =
-                MediaItem.make(category: s.category, path: showPath, type: type);
+            final watchItem = MediaItem.make(
+                category: s.category, path: showPath, type: type);
             final inList = Watchlist.instance.contains(watchItem);
             return Row(children: [
               if (isTv) ...[
@@ -4030,7 +4500,8 @@ class _StoryViewerState extends State<StoryViewer> {
                   : 'Reply to $_replyName',
               hintStyle: bodyStyle(13, color: Colors.white54),
               counterText: '',
-              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(18),
                 borderSide: BorderSide(color: Colors.white.withAlpha(36)),
@@ -4110,9 +4581,11 @@ class _StoryViewerState extends State<StoryViewer> {
       {required bool reply}) {
     final mob = MediaQuery.of(context).size.width < 780;
     return Padding(
-      padding: EdgeInsets.only(left: reply ? (mob ? 28 : 44) : 0, top: mob ? 6 : 12),
+      padding:
+          EdgeInsets.only(left: reply ? (mob ? 28 : 44) : 0, top: mob ? 6 : 12),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        SocialAvatar(username: c.user, size: reply ? (mob ? 20 : 26) : (mob ? 24 : 34)),
+        SocialAvatar(
+            username: c.user, size: reply ? (mob ? 20 : 26) : (mob ? 24 : 34)),
         SizedBox(width: mob ? 7 : 10),
         Expanded(
           child:
@@ -4338,38 +4811,41 @@ class _ClipEmbedState extends State<ClipEmbed> {
                             child: ColoredBox(
                               color: Colors.black,
                               child: AnimatedOpacity(
-                                duration: Duration(milliseconds: _hidden ? 60 : 280),
+                                duration:
+                                    Duration(milliseconds: _hidden ? 60 : 280),
                                 opacity: _hidden ? 0.0 : 1.0,
                                 child: Stack(fit: StackFit.expand, children: [
-                              const ColoredBox(color: Colors.black),
-                              Image.network(thumb,
-                                  fit: BoxFit.cover,
-                                  headers: Api.instance.headers,
-                                  errorBuilder: (_, __, ___) =>
-                                      const ColoredBox(color: Colors.black38)),
-                              OverlayCanvas(overlays: s.overlays),
-                              const Center(
-                                child: CircleAvatar(
-                                    radius: 22,
-                                    backgroundColor: Colors.black54,
-                                    child: Icon(Icons.play_arrow_rounded,
-                                        size: 30, color: Colors.white)),
-                              ),
-                              Positioned(
-                                right: 8,
-                                bottom: 8,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 7, vertical: 2),
-                                  decoration: BoxDecoration(
-                                      color: Colors.black54,
-                                      borderRadius: BorderRadius.circular(8)),
-                                  child: Text(_fmt(s.end - s.start),
-                                      style: bodyStyle(11,
-                                          weight: FontWeight.w700)),
-                                ),
-                              ),
-                            ]),
+                                  const ColoredBox(color: Colors.black),
+                                  Image.network(thumb,
+                                      fit: BoxFit.cover,
+                                      headers: Api.instance.headers,
+                                      errorBuilder: (_, __, ___) =>
+                                          const ColoredBox(
+                                              color: Colors.black38)),
+                                  OverlayCanvas(overlays: s.overlays),
+                                  const Center(
+                                    child: CircleAvatar(
+                                        radius: 22,
+                                        backgroundColor: Colors.black54,
+                                        child: Icon(Icons.play_arrow_rounded,
+                                            size: 30, color: Colors.white)),
+                                  ),
+                                  Positioned(
+                                    right: 8,
+                                    bottom: 8,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 7, vertical: 2),
+                                      decoration: BoxDecoration(
+                                          color: Colors.black54,
+                                          borderRadius:
+                                              BorderRadius.circular(8)),
+                                      child: Text(_fmt(s.end - s.start),
+                                          style: bodyStyle(11,
+                                              weight: FontWeight.w700)),
+                                    ),
+                                  ),
+                                ]),
                               ),
                             ),
                           ),

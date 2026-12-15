@@ -1582,6 +1582,7 @@ class _AppFlowState extends State<_AppFlow> {
           _confirmed = true;
           _addingAccount = false;
           _timedOut = false;
+          unawaited(CastService.instance.start());
         }
 
         final watchingOffline = hub.hasMedia && hub.isLocal;

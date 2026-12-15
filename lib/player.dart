@@ -127,6 +127,304 @@ class SubTriple {
   int get hashCode => Object.hash(prev, current, next);
 }
 
+// ============================================================== cast service
+
+class CastService extends ChangeNotifier {
+  CastService._();
+  static final CastService instance = CastService._();
+
+  Timer? _pollTimer;
+  String _deviceName = '';
+  String _lanIp = '';
+  int _lastCommandId = 0;
+  bool _polling = false;
+
+  String? castTarget; // non-null when THIS device is casting to another device
+  bool isReceiver =
+      false; // true when THIS device is playing a cast from another device
+  String? controllerName;
+
+  bool get isCasting => castTarget != null && castTarget!.isNotEmpty;
+
+  Future<void> start() async {
+    if (_pollTimer != null) return;
+    await _resolveDeviceIdentity();
+    _pollTimer = Timer.periodic(const Duration(seconds: 2), (_) => _tick());
+    unawaited(_tick());
+  }
+
+  void stop() {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+  }
+
+  Future<void> _resolveDeviceIdentity() async {
+    if (_deviceName.isEmpty) {
+      var osLabel = 'Device';
+      if (PlatformEnv.isIOS) {
+        osLabel = 'iPhone';
+      } else if (PlatformEnv.isAndroid) {
+        osLabel = 'Android';
+      } else if (PlatformEnv.isWindows) {
+        osLabel = 'Windows PC';
+      } else if (PlatformEnv.isMacOS) {
+        osLabel = 'Mac';
+      } else if (PlatformEnv.isWeb) {
+        osLabel = 'Web Browser';
+      }
+      final suffix =
+          (DateTime.now().millisecondsSinceEpoch % 900 + 100).toString();
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        var saved = prefs.getString('palmvibe_cast_device_name') ?? '';
+        if (saved.isEmpty) {
+          saved = '$osLabel ($suffix)';
+          await prefs.setString('palmvibe_cast_device_name', saved);
+        }
+        _deviceName = saved;
+      } catch (_) {
+        _deviceName = '$osLabel ($suffix)';
+      }
+    }
+    if (_lanIp.isEmpty) {
+      final host = Uri.tryParse(Api.instance.baseUrl)?.host ?? '';
+      if (RegExp(r'^\d+\.\d+\.\d+\.\d+$').hasMatch(host)) {
+        _lanIp = host;
+      }
+    }
+  }
+
+  String get deviceName => _deviceName;
+
+  Future<List<String>> fetchSameWifiDevices() async {
+    await _resolveDeviceIdentity();
+    try {
+      final j = await Api.instance.getJson('/api/cast/devices', {
+        'deviceName': _deviceName,
+        if (_lanIp.isNotEmpty) 'lanIp': _lanIp,
+      });
+      return [
+        for (final d in (j['devices'] as List? ?? []))
+          if ('$d'.trim().isNotEmpty && '$d' != _deviceName) '$d',
+      ];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> startCasting({
+    required String targetDevice,
+    required MediaItem item,
+    required String relPath,
+    required double positionSec,
+    required String title,
+  }) async {
+    await _resolveDeviceIdentity();
+    final hub = PlayerHub.instance;
+    await Api.instance.postJson('/api/cast/command', {
+      'action': 'START_CAST',
+      'videoPath': '${item.category}/$relPath',
+      'timestamp': positionSec,
+      'title': title,
+      'targetDevice': targetDevice,
+      'controllerDevice': _deviceName,
+    });
+    castTarget = targetDevice;
+    isReceiver = false;
+    await hub.player.pause();
+    notifyListeners();
+  }
+
+  Future<void> sendControl(String control, [dynamic value]) async {
+    if (!isCasting) return;
+    try {
+      await Api.instance.postJson('/api/cast/command', {
+        'action': 'CONTROL',
+        'targetDevice': castTarget,
+        'control': control,
+        if (value != null) 'value': value,
+      });
+    } catch (_) {}
+  }
+
+  Future<void> stopCasting() async {
+    final target = castTarget;
+    castTarget = null;
+    isReceiver = false;
+    controllerName = null;
+    notifyListeners();
+    try {
+      await Api.instance.postJson('/api/cast/command', {
+        'action': 'STOP_CAST',
+        if (target != null && target.isNotEmpty) 'targetDevice': target,
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _tick() async {
+    if (_polling || !Api.instance.connected) return;
+    _polling = true;
+    try {
+      await _resolveDeviceIdentity();
+      final hub = PlayerHub.instance;
+      final prefs = PlayerPrefs.instance;
+
+      // If this device is the receiver playing a cast, send live state heartbeats
+      if (isReceiver && hub.hasMedia) {
+        unawaited(Api.instance.postJson('/api/cast/heartbeat', {
+          'timestamp': hub.position.value.inMilliseconds / 1000.0,
+          'duration': hub.duration.inMilliseconds / 1000.0,
+          'playing': hub.playing,
+          'volume': prefs.volume,
+          'subDelay': prefs.subDelay,
+          'subIndex': hub.subIndex,
+          'speed': prefs.speed,
+          'zoom': prefs.zoom,
+        }).catchError((_) => <String, dynamic>{}));
+      }
+
+      final j = await Api.instance.getJson('/api/cast/status', {
+        'deviceName': _deviceName,
+        if (_lanIp.isNotEmpty) 'lanIp': _lanIp,
+        'afterId': '$_lastCommandId',
+      });
+
+      final active = j['active'] == true;
+      final cmdId = (j['commandId'] as num?)?.toInt() ?? 0;
+      final action = '${j['action'] ?? 'NONE'}';
+
+      // Sync controller UI with receiver's live progress & playback state
+      if (isCasting) {
+        if (!active) {
+          castTarget = null;
+          notifyListeners();
+          hub.flash('Cast ended', icon: Icons.cast_rounded);
+        } else {
+          final remotePos = (j['timestamp'] as num?)?.toDouble() ?? 0;
+          final remoteDur = (j['duration'] as num?)?.toDouble() ?? 0;
+          final remotePlaying = j['playing'] == true;
+          if (remoteDur > 0) {
+            hub.duration = Duration(milliseconds: (remoteDur * 1000).round());
+          }
+          hub.position.value =
+              Duration(milliseconds: (remotePos * 1000).round());
+          if (hub.playing != remotePlaying) {
+            hub.playing = remotePlaying;
+            hub.refresh();
+          }
+        }
+      }
+
+      // Execute incoming command targeted at this device
+      if (cmdId > _lastCommandId) {
+        _lastCommandId = cmdId;
+        if (action == 'START_CAST') {
+          final fullVp = '${j['videoPath'] ?? ''}';
+          final ts = (j['timestamp'] as num?)?.toDouble() ?? 0;
+          final title = '${j['title'] ?? ''}';
+          controllerName = '${j['controllerDevice'] ?? ''}';
+          isReceiver = true;
+          castTarget = null;
+          notifyListeners();
+          await _openCastReceiver(fullVp, ts, title);
+        } else if (action == 'CONTROL' && isReceiver) {
+          _applyRemoteControl('${j['control'] ?? ''}', j['value']);
+        } else if (action == 'STOP_CAST' && isReceiver) {
+          isReceiver = false;
+          controllerName = null;
+          notifyListeners();
+          await hub.stop();
+          final nav = appNavigatorKey.currentState;
+          if (nav != null && hub.isPlayerOpen && nav.canPop()) {
+            nav.pop();
+          }
+        }
+      }
+    } catch (_) {
+    } finally {
+      _polling = false;
+    }
+  }
+
+  Future<void> _openCastReceiver(
+      String fullVideoPath, double startSec, String title) async {
+    final norm = fullVideoPath.replaceAll('\\', '/');
+    final slash = norm.indexOf('/');
+    if (slash <= 0) return;
+    final category = norm.substring(0, slash);
+    final relPath = norm.substring(slash + 1);
+    final isTv = relPath.split('/').contains('TV Shows');
+    final showRel = isTv ? relPath.split('/').take(2).join('/') : relPath;
+    final mediaItem = MediaItem.make(
+      category: category,
+      path: showRel,
+      type: isTv ? MediaType.tv : MediaType.movie,
+    );
+    final hub = PlayerHub.instance;
+    final nav = appNavigatorKey.currentState;
+    if (hub.isPlayerOpen) {
+      await hub.open(
+        item: mediaItem,
+        episodePath: isTv ? relPath : null,
+        start: startSec,
+      );
+    } else if (nav != null) {
+      unawaited(nav.push(playerRoute(
+        item: mediaItem,
+        episodePath: isTv ? relPath : null,
+        startSeconds: startSec,
+      )));
+    }
+  }
+
+  void _applyRemoteControl(String control, dynamic value) {
+    final hub = PlayerHub.instance;
+    final prefs = PlayerPrefs.instance;
+    switch (control) {
+      case 'PLAY':
+        if (!hub.playing) hub.player.play();
+        break;
+      case 'PAUSE':
+        if (hub.playing) hub.player.pause();
+        break;
+      case 'SEEK':
+        if (value is num) {
+          hub.player.seek(Duration(milliseconds: (value * 1000).round()));
+        }
+        break;
+      case 'SUBTITLE':
+        if (value is num) {
+          final idx = value.toInt();
+          if (idx >= -1 && idx < hub.subtitles.length) {
+            hub.selectSub(idx);
+          }
+        }
+        break;
+      case 'SUB_DELAY':
+        if (value is num) {
+          prefs.setDelay(value.toDouble());
+        }
+        break;
+      case 'VOLUME':
+        if (value is num) {
+          prefs.setVolume(value.toInt());
+        }
+        break;
+      case 'SPEED':
+        if (value is num) {
+          prefs.setSpeed(value.toDouble());
+        }
+        break;
+      case 'ZOOM':
+        if (value is num) {
+          prefs.zoom = value.toInt().clamp(0, zoomNames.length - 1);
+          prefs.changed();
+        }
+        break;
+    }
+  }
+}
+
 // ======================================================================= hub
 
 class PlayerHub extends ChangeNotifier {
@@ -170,6 +468,49 @@ class PlayerHub extends ChangeNotifier {
   final ValueNotifier<HudMsg?> hud = ValueNotifier(null);
   final ValueNotifier<SeekNote?> seekNote = ValueNotifier(null);
   final ValueNotifier<bool> controlsVisible = ValueNotifier(true);
+  final ValueNotifier<bool> iosPipActive = ValueNotifier(false);
+  static const MethodChannel _pipChannel = MethodChannel('palmvibe/pip');
+  bool _pipWired = false;
+
+  void _initIosPip() {
+    if (!PlatformEnv.isIOS || _pipWired) return;
+    _pipWired = true;
+    _pipChannel.setMethodCallHandler((call) async {
+      if (call.method == 'pipState') {
+        iosPipActive.value = call.arguments == true;
+        notifyListeners();
+      } else if (call.method == 'pipCommand') {
+        final cmd = '${call.arguments ?? ''}';
+        if (cmd == 'play' && !playing) {
+          player.play();
+        } else if (cmd == 'pause' && playing) {
+          player.pause();
+        }
+      } else if (call.method == 'pipSeekBy') {
+        final delta = (call.arguments as num?)?.round() ?? 0;
+        if (delta != 0) seekBy(delta);
+      }
+    });
+  }
+
+  void syncIosPip() {
+    if (!PlatformEnv.isIOS) return;
+    _initIosPip();
+    final sub = subTriple.value.current.trim().isNotEmpty
+        ? subTriple.value.current.trim()
+        : subtitleText.value.trim();
+    unawaited(_pipChannel.invokeMethod('sync', {
+      'hasMedia': hasMedia,
+      'playing': playing,
+      'title': title.isEmpty ? (item?.title ?? 'Palm Vibe') : title,
+      'subtitle': sub,
+      'duration': duration.inMilliseconds / 1000.0,
+      'position': position.value.inMilliseconds / 1000.0,
+      'rate': PlayerPrefs.instance.speed,
+      'posterUrl': item != null ? Api.instance.posterUrl(item!) : '',
+      'headers': Api.instance.headers,
+    }).catchError((_) {}));
+  }
 
   List<SubCue> _cues = [];
   bool _nativeReady = false;
@@ -246,6 +587,7 @@ class PlayerHub extends ChangeNotifier {
   void _wire() {
     player.stream.playing.listen((v) {
       playing = v;
+      syncIosPip();
       notifyListeners();
     });
     player.stream.buffering.listen((v) {
@@ -259,6 +601,7 @@ class PlayerHub extends ChangeNotifier {
     player.stream.position.listen((v) {
       position.value = v;
       _tick(v);
+      if (iosPipActive.value) syncIosPip();
     });
     player.stream.subtitle.listen((lines) {
       subtitleText.value = lines.where((l) => l.trim().isNotEmpty).join('\n');
@@ -1352,7 +1695,9 @@ class PlayerHub extends ChangeNotifier {
       if (idx >= 0) prev = _cues[idx].text;
       if (idx + 1 < _cues.length) nxt = _cues[idx + 1].text;
     }
+    final changed = subTriple.value.current != cur;
     subTriple.value = SubTriple(prev, cur, nxt);
+    if (changed) syncIosPip();
   }
 
   /// Intro start/end saved in the show's metadata.json (episodes[].intro).
@@ -2853,6 +3198,18 @@ class _PlayerScreenState extends State<PlayerScreen>
               if (!hub.routeTransitioning) _subtitleLayer(size),
               if (hub.buffering && !hub.routeTransitioning)
                 const Center(child: CircularProgressIndicator(color: _accent)),
+              if (hub.iosPipActive.value)
+                Positioned.fill(
+                  child: ColoredBox(
+                    color: Colors.black.withAlpha(210),
+                    child: const Center(
+                      child: _GlassPill(
+                        text: 'Playing in Picture-in-Picture',
+                        icon: Icons.picture_in_picture_alt_rounded,
+                      ),
+                    ),
+                  ),
+                ),
               // Dark fade behind the seek bar. It reaches solid black well
               // before the bottom edge and hangs a few pixels past it, so no
               // video can show through at the very bottom.

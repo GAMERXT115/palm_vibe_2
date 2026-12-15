@@ -536,7 +536,7 @@ class _HeroCarouselState extends State<_HeroCarousel> {
               ).createShader(bounds),
               blendMode: BlendMode.dstIn,
               child: SizedBox(
-                height: isPhone ? (cardW / 1.72).clamp(192.0, 260.0) : 444.0,
+                height: isPhone ? (cardW / 1.48).clamp(228.0, 300.0) : 444.0,
                 child: NotificationListener<ScrollNotification>(
                   onNotification: (note) {
                     if ((note is ScrollStartNotification &&

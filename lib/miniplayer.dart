@@ -985,6 +985,30 @@ class _MiniCard extends StatelessWidget {
                           child: CircularProgressIndicator(
                               strokeWidth: 2.4, color: _accent))),
                 ),
+              if (hub.iosPipActive.value)
+                ColoredBox(
+                  color: Colors.black.withAlpha(215),
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.picture_in_picture_alt_rounded,
+                              size: 20, color: _accent),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Playing in Picture-in-Picture',
+                            textAlign: TextAlign.center,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: bodyStyle(10.5, weight: FontWeight.w800),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
             ]),
           ),
         ),
