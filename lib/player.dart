@@ -3698,21 +3698,31 @@ class _PlayerScreenState extends State<PlayerScreen>
         );
 
     final isPhone = !PlatformEnv.isDesktop;
-    return Center(
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        btn(isPhone ? 42 : 78, isPhone ? 20 : 38, Icons.replay_10_rounded,
-            () => _skip(-10, bubble: false)),
-        SizedBox(width: isPhone ? 22 : 96),
-        btn(
-            isPhone ? 60 : 118,
-            isPhone ? 34 : 66,
-            hub.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-            hub.togglePlay),
-        SizedBox(width: isPhone ? 22 : 96),
-        btn(isPhone ? 42 : 78, isPhone ? 20 : 38, Icons.forward_10_rounded,
-            () => _skip(10, bubble: false)),
-      ]),
-    );
+    // Three equal zones: rewind in the middle of the left third,
+    // play/pause in the exact centre, forward in the middle of the right third.
+    return Row(children: [
+      Expanded(
+        child: Center(
+          child: btn(isPhone ? 42 : 78, isPhone ? 20 : 38,
+              Icons.replay_10_rounded, () => _skip(-10, bubble: false)),
+        ),
+      ),
+      Expanded(
+        child: Center(
+          child: btn(
+              isPhone ? 60 : 118,
+              isPhone ? 34 : 66,
+              hub.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+              hub.togglePlay),
+        ),
+      ),
+      Expanded(
+        child: Center(
+          child: btn(isPhone ? 42 : 78, isPhone ? 20 : 38,
+              Icons.forward_10_rounded, () => _skip(10, bubble: false)),
+        ),
+      ),
+    ]);
   }
 
   /// The little arrow at the very bottom, below the seek bar. Not a button: it
