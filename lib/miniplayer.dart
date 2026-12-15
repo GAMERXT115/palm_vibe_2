@@ -773,7 +773,8 @@ class _MiniCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final hub = PlayerHub.instance;
     return ListenableBuilder(
-      listenable: Listenable.merge([hub, DesktopNotch.instance]),
+      listenable:
+          Listenable.merge([hub, DesktopNotch.instance, CastService.instance]),
       builder: (context, _) {
         if (!hub.hasMedia) return const SizedBox.shrink();
         final subsOn = hub.subIndex >= 0;
@@ -985,7 +986,31 @@ class _MiniCard extends StatelessWidget {
                           child: CircularProgressIndicator(
                               strokeWidth: 2.4, color: _accent))),
                 ),
-              if (hub.iosPipActive.value)
+              if (CastService.instance.isCasting)
+                ColoredBox(
+                  color: Colors.black.withAlpha(225),
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.cast_connected_rounded,
+                              size: 20, color: _accent),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Casting to ${CastService.instance.castTarget}',
+                            textAlign: TextAlign.center,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: bodyStyle(10.5, weight: FontWeight.w800),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              if (hub.iosPipActive.value && !CastService.instance.isCasting)
                 ColoredBox(
                   color: Colors.black.withAlpha(215),
                   child: Center(

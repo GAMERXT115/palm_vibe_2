@@ -638,6 +638,14 @@ class PlayerHub extends ChangeNotifier {
 
   Future<void> applyPrefs() async {
     final p = PlayerPrefs.instance;
+    final cast = CastService.instance;
+    if (cast.isCasting) {
+      unawaited(cast.sendControl('VOLUME', p.volume));
+      unawaited(cast.sendControl('SUB_DELAY', p.subDelay));
+      unawaited(cast.sendControl('SPEED', p.speed));
+      unawaited(cast.sendControl('ZOOM', p.zoom));
+      return;
+    }
     await player.setRate(p.speed);
     await player.setVolume(
         (PlatformEnv.isWeb ? p.volume.clamp(0, 100) : p.volume).toDouble());
@@ -883,14 +891,31 @@ class PlayerHub extends ChangeNotifier {
 
   // -------------------------------------------------------------- playback
 
-  void togglePlay() => player.playOrPause();
+  void togglePlay() {
+    final cast = CastService.instance;
+    if (cast.isCasting) {
+      final nextPlay = !playing;
+      playing = nextPlay;
+      notifyListeners();
+      unawaited(cast.sendControl(nextPlay ? 'PLAY' : 'PAUSE'));
+      return;
+    }
+    player.playOrPause();
+  }
 
   void seekBy(int seconds) {
     final target = position.value + Duration(seconds: seconds);
     final max = duration;
-    player.seek(target < Duration.zero
+    final clamped = target < Duration.zero
         ? Duration.zero
-        : (max > Duration.zero && target > max ? max : target));
+        : (max > Duration.zero && target > max ? max : target);
+    final cast = CastService.instance;
+    if (cast.isCasting) {
+      position.value = clamped;
+      unawaited(cast.sendControl('SEEK', clamped.inMilliseconds / 1000.0));
+    } else {
+      player.seek(clamped);
+    }
     final sameWay =
         (_noteTimer?.isActive ?? false) && _noteAccum.sign == seconds.sign;
     _noteAccum = sameWay ? _noteAccum + seconds : seconds;
@@ -1554,6 +1579,11 @@ class PlayerHub extends ChangeNotifier {
   void selectSub(int i) {
     subIndex = i;
     notifyListeners();
+    final cast = CastService.instance;
+    if (cast.isCasting) {
+      unawaited(cast.sendControl('SUBTITLE', i));
+      return;
+    }
     if (i < 0) {
       player.setSubtitleTrack(SubtitleTrack.no());
       subtitleText.value = '';
@@ -2792,11 +2822,8 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   Future<void> _openCast() async {
-    List<String> devices = [];
-    try {
-      final j = await Api.instance.getJson('/api/cast/devices');
-      devices = [for (final d in (j['devices'] as List? ?? [])) '$d'];
-    } catch (_) {}
+    final cast = CastService.instance;
+    final devices = await cast.fetchSameWifiDevices();
     if (!mounted) return;
     final choice = await showDialog<String>(
       context: context,
@@ -2887,17 +2914,15 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (choice == null) return;
     try {
       if (choice == '_stop') {
-        await Api.instance
-            .postJson('/api/cast/command', {'action': 'STOP_CAST'});
+        await cast.stopCasting();
       } else {
-        await Api.instance.postJson('/api/cast/command', {
-          'action': 'START_CAST',
-          'videoPath': '${item.category}/${hub.currentPath}',
-          'timestamp': hub.position.value.inSeconds,
-          'title': hub.title,
-          'targetDevice': choice,
-        });
-        hub.player.pause();
+        await cast.startCasting(
+          targetDevice: choice,
+          item: item,
+          relPath: hub.currentPath,
+          positionSec: hub.position.value.inMilliseconds / 1000.0,
+          title: hub.title,
+        );
       }
     } catch (_) {
       hub.flash('Casting failed', icon: Icons.error_outline_rounded);
@@ -3010,7 +3035,8 @@ class _PlayerScreenState extends State<PlayerScreen>
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([hub, prefs, notch, hub.commentTyping]),
+      listenable: Listenable.merge(
+          [hub, prefs, notch, hub.commentTyping, CastService.instance]),
       builder: (context, _) {
         return Focus(
           focusNode: _mainFocus,
@@ -3198,7 +3224,31 @@ class _PlayerScreenState extends State<PlayerScreen>
               if (!hub.routeTransitioning) _subtitleLayer(size),
               if (hub.buffering && !hub.routeTransitioning)
                 const Center(child: CircularProgressIndicator(color: _accent)),
-              if (hub.iosPipActive.value)
+              if (CastService.instance.isCasting)
+                Positioned.fill(
+                  child: ColoredBox(
+                    color: Colors.black.withAlpha(230),
+                    child: Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _GlassPill(
+                            text:
+                                'Casting to ${CastService.instance.castTarget}',
+                            icon: Icons.cast_connected_rounded,
+                          ),
+                          const SizedBox(height: 14),
+                          _GlassButton(
+                            label: 'Stop Casting',
+                            onTap: () => CastService.instance.stopCasting(),
+                            purple: false,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              if (hub.iosPipActive.value && !CastService.instance.isCasting)
                 Positioned.fill(
                   child: ColoredBox(
                     color: Colors.black.withAlpha(210),
@@ -3557,7 +3607,14 @@ class _PlayerScreenState extends State<PlayerScreen>
                 position: pos,
                 duration: hub.duration,
                 onSeek: (d) {
-                  hub.player.seek(d);
+                  final cast = CastService.instance;
+                  if (cast.isCasting) {
+                    hub.position.value = d;
+                    unawaited(
+                        cast.sendControl('SEEK', d.inMilliseconds / 1000.0));
+                  } else {
+                    hub.player.seek(d);
+                  }
                   _poke();
                 },
                 onActive: (active) {

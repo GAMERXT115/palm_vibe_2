@@ -474,6 +474,18 @@ class Downloads extends ChangeNotifier {
       final len = int.tryParse(head.headers['content-length'] ?? '') ?? 0;
       if (len > 0) t.total = len;
     } catch (_) {}
+    if (t.total <= 0) {
+      try {
+        final probe = await http.get(Uri.parse(streamUrl), headers: {
+          ...Api.instance.headers,
+          'Range': 'bytes=0-0'
+        }).timeout(const Duration(seconds: 8));
+        final cr = probe.headers['content-range'] ?? '';
+        final m = RegExp(r'/(\d+)$').firstMatch(cr);
+        final len = int.tryParse(m?.group(1) ?? '') ?? 0;
+        if (len > 0) t.total = len;
+      } catch (_) {}
+    }
     final bgTask = bg.DownloadTask(
       taskId: t.id,
       url: streamUrl,
@@ -494,13 +506,14 @@ class Downloads extends ChangeNotifier {
           unawaited(bg.FileDownloader().cancelTaskWithId(t.id));
           return;
         }
-        if (prog > 0 && prog <= 1.0) {
-          if (t.total > 0) {
-            t.received = (prog * t.total).round();
-          } else {
-            t.total = 1000;
-            t.received = (prog * 1000).round();
+        final diskBytes = dest.existsSync() ? dest.lengthSync() : 0;
+        if (diskBytes > 0) {
+          t.received = diskBytes;
+          if (t.total <= 0 && prog > 0.02 && prog <= 1.0) {
+            t.total = (diskBytes / prog).round();
           }
+        } else if (prog > 0 && prog <= 1.0 && t.total > 0) {
+          t.received = (prog * t.total).round();
         }
         final now = DateTime.now();
         final ms = now.difference(last).inMilliseconds;
@@ -523,8 +536,9 @@ class Downloads extends ChangeNotifier {
     }
     if (res.status == bg.TaskStatus.complete && dest.existsSync()) {
       t.localPath = dest.path;
-      t.received = t.total > 0 ? t.total : dest.lengthSync();
-      t.total = t.received;
+      final actualBytes = dest.lengthSync();
+      t.total = actualBytes > 0 ? actualBytes : t.total;
+      t.received = t.total;
       await _downloadSubtitlesFor(t, dir);
       t.status = DlStatus.done;
       SocialService.instance.notifyDownloadComplete(t);
