@@ -2174,6 +2174,11 @@ class _ProfilePanelViewState extends State<ProfilePanelView>
     final s = MediaQuery.of(context).size;
     return s.width < 780 || (!PlatformEnv.isDesktop && s.shortestSide < 600);
   }
+
+  bool get _landscapePhone {
+    final s = MediaQuery.of(context).size;
+    return !PlatformEnv.isDesktop && s.width > s.height && s.shortestSide < 600;
+  }
   late final AnimationController _animCtrl =
       AnimationController(vsync: this, duration: const Duration(seconds: 4))
         ..repeat();
@@ -3959,7 +3964,7 @@ class _ProfilePanelViewState extends State<ProfilePanelView>
                     : _animBadges.contains(_badge);
                 final isBoyBadge =
                     _badge == 'King of Cinema' || _badge == 'Nemesis Subject';
-                final avR = _compact ? 24.0 : 32.0;
+                final avR = _landscapePhone ? 20.0 : (_compact ? 23.0 : 32.0);
                 final rawAvatar = CircleAvatar(
                     radius: avR,
                     backgroundColor: const Color(0xFF2A2140),
@@ -4012,64 +4017,58 @@ class _ProfilePanelViewState extends State<ProfilePanelView>
                       )
                     : rawAvatar;
 
-                final headerBody = Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            if (pack != null)
-                              pack.avatarFrameBuilder(context, avatarImg, avR, t)
-                            else
-                              Transform.rotate(
-                                angle: activeRingId == 'anim_prism'
-                                    ? t * 2 * math.pi
-                                    : 0.0,
-                                child: Container(
-                                  padding: const EdgeInsets.all(3),
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    gradient: activeRingId == 'anim_prism'
-                                        ? const SweepGradient(colors: [
-                                            Color(0xFFE040FB),
-                                            Color(0xFF00E5FF),
-                                            Color(0xFFFFCA28),
-                                            Color(0xFFE040FB)
-                                          ])
-                                        : activeRingId == 'anim_pulse'
-                                            ? LinearGradient(colors: [
-                                                Color.lerp(
-                                                    const Color(0xFFFF1744),
-                                                    const Color(0xFFFFCA28),
-                                                    wave)!,
-                                                const Color(0xFFE040FB)
-                                              ])
-                                            : null,
-                                    color: isAnimRing
-                                        ? null
-                                        : const Color(0xFF120D1F),
-                                    border: isAnimRing
-                                        ? null
-                                        : Border.all(
-                                            color: ringColor, width: 2.5),
-                                    boxShadow: isAnimRing
-                                        ? [
-                                            BoxShadow(
-                                                color: ringColor.withAlpha(
-                                                    (90 + 90 * wave).toInt()),
-                                                blurRadius: 12 + 8 * wave)
-                                          ]
-                                        : null,
-                                  ),
-                                  child: Transform.rotate(
-                                      angle: activeRingId == 'anim_prism'
-                                          ? -t * 2 * math.pi
-                                          : 0.0,
-                                      child: avatarImg),
-                                ),
-                              ),
-                            const Spacer(),
-                            if (widget.isOwnProfile && _editing) ...[
+                final avatarNode = pack != null
+                    ? pack.avatarFrameBuilder(context, avatarImg, avR, t)
+                    : Transform.rotate(
+                        angle: activeRingId == 'anim_prism'
+                            ? t * 2 * math.pi
+                            : 0.0,
+                        child: Container(
+                          padding: const EdgeInsets.all(3),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: activeRingId == 'anim_prism'
+                                ? const SweepGradient(colors: [
+                                    Color(0xFFE040FB),
+                                    Color(0xFF00E5FF),
+                                    Color(0xFFFFCA28),
+                                    Color(0xFFE040FB)
+                                  ])
+                                : activeRingId == 'anim_pulse'
+                                    ? LinearGradient(colors: [
+                                        Color.lerp(
+                                            const Color(0xFFFF1744),
+                                            const Color(0xFFFFCA28),
+                                            wave)!,
+                                        const Color(0xFFE040FB)
+                                      ])
+                                    : null,
+                            color: isAnimRing
+                                ? null
+                                : const Color(0xFF120D1F),
+                            border: isAnimRing
+                                ? null
+                                : Border.all(
+                                    color: ringColor, width: 2.5),
+                            boxShadow: isAnimRing
+                                ? [
+                                    BoxShadow(
+                                        color: ringColor.withAlpha(
+                                            (90 + 90 * wave).toInt()),
+                                        blurRadius: 12 + 8 * wave)
+                                  ]
+                                : null,
+                          ),
+                          child: Transform.rotate(
+                              angle: activeRingId == 'anim_prism'
+                                  ? -t * 2 * math.pi
+                                  : 0.0,
+                              child: avatarImg),
+                        ),
+                      );
+
+                final actionBtns = <Widget>[
+                  if (widget.isOwnProfile && _editing) ...[
                               Tooltip(
                                 message: 'Upload Banner (max 1200x480)',
                                 child: GestureDetector(
@@ -4142,16 +4141,9 @@ class _ProfilePanelViewState extends State<ProfilePanelView>
                                   ),
                                 ),
                               ),
-                          ]),
-                      SizedBox(height: _compact ? 8 : 12),
-                      Row(children: [
-                        Flexible(
-                            child: Text('@${widget.username}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: displayStyle(_compact ? 15 : 17.5))),
-                        SizedBox(width: _compact ? 6 : 8),
-                        Container(
+                ];
+
+                final badgeWidget = Container(
                           padding: EdgeInsets.symmetric(
                               horizontal: _compact ? 7 : 8,
                               vertical: _compact ? 2 : 2.5),
@@ -4209,19 +4201,69 @@ class _ProfilePanelViewState extends State<ProfilePanelView>
                                         : (pack?.accentColor ??
                                             AppColors.primaryLight))),
                           ]),
-                        ),
-                      ]),
+                        );
+
+                final headerBody = Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (_compact)
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            avatarNode,
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text('@${widget.username}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: displayStyle(
+                                          _landscapePhone ? 14 : 15)),
+                                  const SizedBox(height: 4),
+                                  badgeWidget,
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            ...actionBtns,
+                          ],
+                        )
+                      else ...[
+                        Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              avatarNode,
+                              const Spacer(),
+                              ...actionBtns,
+                            ]),
+                        const SizedBox(height: 12),
+                        Row(children: [
+                          Flexible(
+                              child: Text('@${widget.username}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: displayStyle(17.5))),
+                          const SizedBox(width: 8),
+                          badgeWidget,
+                        ]),
+                      ],
                       if ((_editing && widget.isOwnProfile) ||
                           _bio.isNotEmpty) ...[
-                        const SizedBox(height: 12),
+                        SizedBox(height: _compact ? 7 : 12),
                         ClipRRect(
                           borderRadius: BorderRadius.circular(14),
                           child: BackdropFilter(
                             filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16),
                             child: Container(
                               width: double.infinity,
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 12, vertical: 9),
+                              padding: _compact
+                                  ? const EdgeInsets.symmetric(
+                                      horizontal: 10, vertical: 6)
+                                  : const EdgeInsets.symmetric(
+                                      horizontal: 12, vertical: 9),
                               decoration: BoxDecoration(
                                 color: (_editing && widget.isOwnProfile)
                                     ? Colors.black.withAlpha(75)
@@ -4300,7 +4342,7 @@ class _ProfilePanelViewState extends State<ProfilePanelView>
                                 : (isAnimBg ? topCol : bg.accent)),
                         child: Container(
                           padding: _compact
-                              ? const EdgeInsets.fromLTRB(10, 10, 10, 14)
+                              ? const EdgeInsets.fromLTRB(10, 9, 10, 10)
                               : const EdgeInsets.fromLTRB(14, 14, 14, 22),
                           decoration: BoxDecoration(
                             gradient: bannerBytes != null
@@ -4383,7 +4425,9 @@ class _ProfilePanelViewState extends State<ProfilePanelView>
             ),
             if (_editing) _buildEditor(),
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
+              padding: _compact
+                  ? EdgeInsets.zero
+                  : const EdgeInsets.symmetric(horizontal: 4),
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [

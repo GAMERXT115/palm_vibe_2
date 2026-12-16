@@ -536,8 +536,6 @@ class PlayerHub extends ChangeNotifier {
           }
         }
         notifyListeners();
-      } else if (call.method == 'pipError') {
-        flash('${call.arguments}', icon: Icons.error_outline_rounded);
       } else if (call.method == 'pipTick') {
         if (iosPipActive.value && at != null) {
           position.value = at;
@@ -552,14 +550,7 @@ class PlayerHub extends ChangeNotifier {
     if (localFile != null) return localFile!;
     final it = item;
     if (it == null || currentPath.isEmpty) return '';
-    final lower = currentPath.toLowerCase();
-    final direct = lower.endsWith('.mp4') ||
-        lower.endsWith('.m4v') ||
-        lower.endsWith('.mov');
-    if (direct && subLabel.isEmpty) {
-      return Api.instance.streamUrl(it.category, currentPath);
-    }
-    // HLS plays MKV/AVI natively and carries the subtitle tracks
+    // Always use HLS with query-token auth so AVPlayer never relies on custom HTTP headers
     return Api.instance.uri('/api/hls/index.m3u8', {
       'category': it.category,
       'path': currentPath,
@@ -592,6 +583,7 @@ class PlayerHub extends ChangeNotifier {
   bool _nativeReady = false;
   bool _nextCancelled = false;
   bool _advancing = false;
+  DateTime _blockForwardSeekUntil = DateTime.fromMillisecondsSinceEpoch(0);
   double _watchedSeconds = 0;
   double _lastWatchSample = -1;
   bool _reUnlockChecked = false;
@@ -912,6 +904,8 @@ class PlayerHub extends ChangeNotifier {
     _introSkipped = false;
     _nextCancelled = false;
     _advancing = false;
+    _blockForwardSeekUntil =
+        DateTime.now().add(const Duration(milliseconds: 1500));
     _cues = [];
     _watchedSeconds = 0;
     _lastWatchSample = -1;
@@ -983,11 +977,17 @@ class PlayerHub extends ChangeNotifier {
   }
 
   void seekBy(int seconds) {
+    if (_advancing) return;
+    if (seconds > 0 && DateTime.now().isBefore(_blockForwardSeekUntil)) return;
     final target = position.value + Duration(seconds: seconds);
     final max = duration;
+    final safeMax =
+        (max > const Duration(seconds: 2) && item?.isTv == true && next != null)
+            ? max - const Duration(seconds: 2)
+            : max;
     final clamped = target < Duration.zero
         ? Duration.zero
-        : (max > Duration.zero && target > max ? max : target);
+        : (safeMax > Duration.zero && target > safeMax ? safeMax : target);
     final cast = CastService.instance;
     if (cast.isCasting) {
       position.value = clamped;
@@ -1957,7 +1957,12 @@ class _HoverGlassOvalState extends State<_HoverGlassOval> {
                 border:
                     Border.all(color: Colors.white.withAlpha(90), width: 1.4),
               ),
-              child: Center(child: widget.child),
+              child: Center(
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: widget.child,
+                ),
+              ),
             ),
           ),
         ),
@@ -3234,6 +3239,7 @@ class _PlayerScreenState extends State<PlayerScreen>
             child: PopScope(
               canPop: false,
               child: Scaffold(
+                resizeToAvoidBottomInset: false,
                 backgroundColor: Colors.black,
                 body: Column(children: [
                   if (!_fullscreen) _titleStrip(),
@@ -3288,6 +3294,14 @@ class _PlayerScreenState extends State<PlayerScreen>
           onHover: (_) => _poke(),
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
+            onTapDown: (d) {
+              final prev = _lastTapAt;
+              if (prev != null &&
+                  DateTime.now().difference(prev).inMilliseconds < 340 &&
+                  (d.localPosition.dx - _lastTapX).abs() < 90) {
+                _singleTapTimer?.cancel();
+              }
+            },
             onTapUp: (d) {
               if (DateTime.now().difference(_btnDown).inMilliseconds < 250) {
                 return;
@@ -3296,7 +3310,7 @@ class _PlayerScreenState extends State<PlayerScreen>
               final dx = d.localPosition.dx;
               final prev = _lastTapAt;
               final isDouble = prev != null &&
-                  now.difference(prev).inMilliseconds < 300 &&
+                  now.difference(prev).inMilliseconds < 340 &&
                   (dx - _lastTapX).abs() < 90;
               if (isDouble) {
                 _singleTapTimer?.cancel();
@@ -3307,7 +3321,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                 _lastTapAt = now;
                 _lastTapX = dx;
                 _singleTapTimer?.cancel();
-                _singleTapTimer = Timer(const Duration(milliseconds: 150), () {
+                _singleTapTimer = Timer(const Duration(milliseconds: 340), () {
                   if (mounted) _toggleControls();
                 });
               }
@@ -3703,19 +3717,21 @@ class _PlayerScreenState extends State<PlayerScreen>
         );
 
     if (_phoneOnly(context)) {
-      // A phone: one tidy group in the middle, normal sizes, even gaps.
       return Center(
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          btn(56, 30, Icons.replay_10_rounded, () => _skip(-10, bubble: false)),
-          const SizedBox(width: 30),
-          btn(
-              78,
-              44,
-              hub.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-              hub.togglePlay),
-          const SizedBox(width: 30),
-          btn(56, 30, Icons.forward_10_rounded, () => _skip(10, bubble: false)),
-        ]),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          children: [
+            btn(50, 26, Icons.replay_10_rounded,
+                () => _skip(-10, bubble: false)),
+            btn(
+                68,
+                38,
+                hub.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                hub.togglePlay),
+            btn(50, 26, Icons.forward_10_rounded,
+                () => _skip(10, bubble: false)),
+          ],
+        ),
       );
     }
 
@@ -4494,8 +4510,8 @@ class _EpisodeDrawerState extends State<_EpisodeDrawer> {
   /// Card width on a phone: as big as the drawer allows (the picture plus two
   /// text lines), so the cards fill the drawer instead of floating in it.
   static double _phoneCardW(double listH) {
-    final thumbH = listH - 10 - 40;
-    return (thumbH * 16 / 9).clamp(140.0, 240.0).toDouble();
+    final thumbH = (listH - 46.0).clamp(58.0, 125.0);
+    return (thumbH * 16 / 9).clamp(112.0, 210.0).toDouble();
   }
 
   @override
@@ -4709,19 +4725,23 @@ class _EpisodeDrawerState extends State<_EpisodeDrawer> {
                 ]),
               ),
             ),
-            SizedBox(height: big ? 6 : (isPhone ? 4 : 10)),
+            SizedBox(height: big ? 4 : (isPhone ? 4 : 10)),
             if (parts.label.isNotEmpty)
               Text(parts.label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: bodyStyle(big ? 11 : (isPhone ? 9.5 : 12.5),
-                      weight: FontWeight.w800, color: AppColors.primary)),
+                  style: bodyStyle(big ? 10 : (isPhone ? 9.5 : 12.5),
+                      weight: FontWeight.w800,
+                      height: 1.15,
+                      color: AppColors.primary)),
             const SizedBox(height: 1),
-            Text(parts.title,
-                maxLines: isPhone ? 1 : 2,
-                overflow: TextOverflow.ellipsis,
-                style: bodyStyle(big ? 13.5 : (isPhone ? 11 : 15),
-                    weight: FontWeight.w700, height: 1.15)),
+            Flexible(
+              child: Text(parts.title,
+                  maxLines: isPhone ? 1 : 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: bodyStyle(big ? 12 : (isPhone ? 11 : 15),
+                      weight: FontWeight.w700, height: 1.15)),
+            ),
           ]),
         ),
       ),
@@ -4829,6 +4849,7 @@ class _SeekBarState extends State<SeekBar> {
   int? _pointerId;
   Offset? _pointerDownPos;
   bool _pointerMoved = false;
+  bool _pendingThumbTap = false;
   bool _overCancel = false;
   bool _hover = false;
   bool _enlarged = false;
@@ -5198,9 +5219,13 @@ class _SeekBarState extends State<SeekBar> {
                                 final local = box.globalToLocal(e.position);
                                 if (box.size.contains(local)) return;
                               }
-                              _cFocus.unfocus();
-                              widget.onCommentBlur?.call();
-                              _scheduleCloseCard();
+                              if (!PlatformEnv.isDesktop) {
+                                _closeCard();
+                              } else {
+                                _cFocus.unfocus();
+                                widget.onCommentBlur?.call();
+                                _scheduleCloseCard();
+                              }
                             },
                             decoration: InputDecoration(
                               isDense: true,
@@ -5290,7 +5315,7 @@ class _SeekBarState extends State<SeekBar> {
     // the card's bottom edge sits above the thumb and comment pins (and above keyboard)
     final baseBottom = screen.height - (origin.dy + 24 + _trackArea / 2 - 42);
     final bottom = math.max(baseBottom, kbInset + 10);
-    return Positioned(
+    final card = Positioned(
       left: left,
       bottom: bottom,
       width: cardW,
@@ -5304,6 +5329,32 @@ class _SeekBarState extends State<SeekBar> {
           _scheduleCloseCard();
         },
         child: Material(type: MaterialType.transparency, child: _cardBody()),
+      ),
+    );
+
+    if (PlatformEnv.isDesktop) return card;
+
+    return Positioned.fill(
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: Listener(
+              behavior: HitTestBehavior.translucent,
+              onPointerDown: (e) {
+                final cardBox =
+                    _cardKey.currentContext?.findRenderObject() as RenderBox?;
+                if (cardBox != null && cardBox.hasSize) {
+                  final local = cardBox.globalToLocal(e.position);
+                  if (cardBox.size.contains(local)) return;
+                }
+                final trackLocal = box.globalToLocal(e.position);
+                if (box.size.contains(trackLocal)) return;
+                _closeCard();
+              },
+            ),
+          ),
+          card,
+        ],
       ),
     );
   }
@@ -5923,22 +5974,46 @@ class _SeekBarState extends State<SeekBar> {
               }
               return;
             }
+            if (!PlatformEnv.isDesktop &&
+                _commentsOn &&
+                (trackLocal.dx - x).abs() <= thumbR + 14) {
+              _pendingThumbTap = true;
+              return;
+            }
+            _pendingThumbTap = false;
             _start(trackLocal, w, maxMs);
           },
           onPointerMove: (e) {
             if (e.pointer != _pointerId) return;
+            final slop = _pendingThumbTap ? 12.0 : 5.0;
             if (_pointerDownPos != null &&
-                (e.localPosition - _pointerDownPos!).distance > 5) {
+                (e.localPosition - _pointerDownPos!).distance > slop) {
               _pointerMoved = true;
+              if (_pendingThumbTap) {
+                _pendingThumbTap = false;
+                _start(_pointerDownPos! - const Offset(0, 24), w, maxMs);
+              }
             }
-            _update(e.localPosition - const Offset(0, 24), w, maxMs);
+            if (!_pendingThumbTap) {
+              _update(e.localPosition - const Offset(0, 24), w, maxMs);
+            }
           },
           onPointerUp: (e) {
             if (e.pointer != _pointerId) return;
             final down = _pointerDownPos;
             final moved = _pointerMoved;
+            final wasThumbTap = _pendingThumbTap;
             _pointerId = null;
             _pointerDownPos = null;
+            _pendingThumbTap = false;
+            if (wasThumbTap && !moved) {
+              if (_cOpen) {
+                _closeCard();
+              } else {
+                _openCard(frac);
+              }
+              return;
+            }
             _end();
             if (!moved &&
                 down != null &&
@@ -5958,6 +6033,7 @@ class _SeekBarState extends State<SeekBar> {
             if (e.pointer != _pointerId) return;
             _pointerId = null;
             _pointerDownPos = null;
+            _pendingThumbTap = false;
             _end();
           },
           child: SizedBox(
