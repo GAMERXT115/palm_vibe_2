@@ -691,8 +691,7 @@ class _HeroSlideState extends State<_HeroSlide> {
                 ),
                 if (dist < 0.5)
                   BoxShadow(
-                    color: const Color(0xFFE040FB)
-                        .withAlpha((38 + 42 * hv).round()),
+                    color: const Color(0xFFE040FB).withAlpha(38),
                     blurRadius: 36,
                     offset: const Offset(0, 12),
                   ),
@@ -1079,12 +1078,12 @@ class _SlideText extends StatelessWidget {
                     task.status == DlStatus.downloading);
 
             final btnPad = EdgeInsets.symmetric(
-              horizontal: compact ? 10.0 : 16.0,
-              vertical: compact ? 6.5 : 10.0,
+              horizontal: compact ? 10.0 : 24.0,
+              vertical: compact ? 6.5 : 15.0,
             );
             final btnText =
-                bodyStyle(compact ? 11.0 : 13.5, weight: FontWeight.w800);
-            final iconSz = compact ? 14.5 : 18.0;
+                bodyStyle(compact ? 11.0 : 15.5, weight: FontWeight.w800);
+            final iconSz = compact ? 14.5 : 22.0;
             final filledSt = FilledButton.styleFrom(
               enabledMouseCursor: SystemMouseCursors.click,
               padding: btnPad,

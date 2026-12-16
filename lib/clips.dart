@@ -412,10 +412,7 @@ Future<int?> pickFriendAndSend(
     await svc.refresh();
   } catch (_) {}
   if (!context.mounted) return null;
-  final friends = [
-    for (final f in svc.friends)
-      if (!f.unknown) f
-  ];
+  final friends = svc.sortedFriendsByRecent();
   final presetMsg = '${payload['message'] ?? ''}'.trim();
   final hasPresetMsg = presetMsg.isNotEmpty;
   final searchCtl = TextEditingController();
@@ -4711,12 +4708,18 @@ class ClipEmbed extends StatefulWidget {
     required this.fromMe,
     this.msgId = '',
     this.peer = '',
+    this.caption = '',
+    this.highlightQuery = '',
+    this.activeHighlight = false,
   });
   final Map<String, dynamic> clip;
   final String from;
   final bool fromMe;
   final String msgId;
   final String peer;
+  final String caption;
+  final String highlightQuery;
+  final bool activeHighlight;
 
   @override
   State<ClipEmbed> createState() => _ClipEmbedState();
@@ -4742,6 +4745,157 @@ class _ClipEmbedState extends State<ClipEmbed> {
     if (mounted) setState(() => _sending = false);
   }
 
+  ({
+    String showPath,
+    String displayTitle,
+    String seasonEpLine,
+    String epTitle,
+    int seasonNum,
+    bool isTv,
+    MediaItem mediaItem,
+  }) _resolveMedia(Story s) {
+    final segs = s.path.split('/').where((e) => e.isNotEmpty).toList();
+    final tvAt = segs.indexOf('TV Shows');
+    final isTv = tvAt >= 0 && segs.length > tvAt + 1;
+    final isFile = segs.isNotEmpty &&
+        RegExp(r'\.(mp4|mkv|avi|mov|wmv|flv|webm|m4v|ts)$',
+                caseSensitive: false)
+            .hasMatch(segs.last);
+
+    final String showPath;
+    final String displayTitle;
+    if (isTv) {
+      showPath = segs.take(tvAt + 2).join('/');
+      displayTitle = segs[tvAt + 1];
+    } else if (isFile && segs.length > 1) {
+      showPath = segs.sublist(0, segs.length - 1).join('/');
+      displayTitle = segs[segs.length - 2];
+    } else {
+      showPath = s.path;
+      displayTitle = segs.isNotEmpty ? segs.last : s.title;
+    }
+
+    int seasonNum = 1;
+    String seasonEpLine = '';
+    String epTitle = '';
+    if (isTv) {
+      String seasonLabel = '';
+      for (final seg in segs.skip(tvAt + 2)) {
+        final sm =
+            RegExp(r'season\s*(\d+)', caseSensitive: false).firstMatch(seg);
+        if (sm != null) {
+          seasonNum = int.tryParse(sm.group(1)!) ?? 1;
+          seasonLabel = 'Season $seasonNum';
+          break;
+        }
+      }
+      final rawEp = s.title.trim().isNotEmpty
+          ? s.title.trim()
+          : (segs.isNotEmpty
+              ? segs.last.replaceFirst(RegExp(r'\.[^.]+$'), '')
+              : '');
+      final parts = splitEpisode(rawEp);
+      seasonEpLine = [
+        if (seasonLabel.isNotEmpty) seasonLabel,
+        if (parts.label.isNotEmpty) parts.label,
+      ].join(' - ');
+      if (parts.title.isNotEmpty && parts.title != parts.label) {
+        epTitle = parts.title;
+      }
+    }
+
+    final mediaItem = MediaItem.make(
+      category: s.category,
+      path: showPath,
+      type: isTv ? MediaType.tv : MediaType.movie,
+    );
+
+    return (
+      showPath: showPath,
+      displayTitle: displayTitle,
+      seasonEpLine: seasonEpLine,
+      epTitle: epTitle,
+      seasonNum: seasonNum,
+      isTv: isTv,
+      mediaItem: mediaItem,
+    );
+  }
+
+  Future<void> _watchSeason(
+    Story s,
+    String showPath,
+    MediaItem mediaItem,
+    int seasonNum,
+  ) async {
+    final svc = SocialService.instance;
+    final seasons = await mediaItem.loadSeasons();
+    String epPath = '';
+    if (seasons.isNotEmpty) {
+      final targetSeason = seasons.firstWhere(
+        (se) => se.number == seasonNum,
+        orElse: () => seasons.first,
+      );
+      if (targetSeason.episodes.isNotEmpty) {
+        epPath = targetSeason.episodes.first.path;
+      }
+    }
+    await svc.watchOwn(
+      category: s.category,
+      path: showPath,
+      type: MediaType.tv,
+      episodePath: epPath,
+      restart: true,
+    );
+  }
+
+  Widget _embedBtn({
+    required String label,
+    required IconData icon,
+    required VoidCallback onTap,
+    bool filled = false,
+    bool compact = false,
+  }) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          height: filled ? (compact ? 34 : 38) : (compact ? 31 : 34),
+          padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 10),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: filled ? _accent.withAlpha(220) : Colors.white.withAlpha(22),
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(
+              color: filled
+                  ? Colors.white.withAlpha(95)
+                  : Colors.white.withAlpha(42),
+            ),
+          ),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: compact ? 14 : 15, color: Colors.white),
+                const SizedBox(width: 5),
+                Text(
+                  label,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: bodyStyle(
+                    compact ? 11 : 11.8,
+                    weight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final Story s;
@@ -4750,22 +4904,29 @@ class _ClipEmbedState extends State<ClipEmbed> {
     } catch (_) {
       return const SizedBox.shrink();
     }
+    final info = _resolveMedia(s);
     final thumb =
         Api.instance.sceneUrl(s.category, s.path, s.start.round(), width: 480);
+    final svc = SocialService.instance;
 
     return ListenableBuilder(
-      listenable: SocialService.instance,
+      listenable: Listenable.merge([svc, Watchlist.instance]),
       builder: (context, _) {
-        final reaction = widget.msgId.isEmpty
-            ? null
-            : SocialService.instance.clipReactions[widget.msgId];
+        final reaction =
+            widget.msgId.isEmpty ? null : svc.clipReactions[widget.msgId];
+        final inWatchlist = Watchlist.instance.contains(info.mediaItem);
+        final screenW = MediaQuery.of(context).size.width;
+        final isPhone = screenW < 780;
+        final cardW = isPhone
+            ? math.min(292.0, screenW - 76.0).clamp(220.0, 292.0)
+            : 292.0;
 
         return Stack(
           clipBehavior: Clip.none,
           children: [
             Container(
-              width: 292,
-              padding: const EdgeInsets.all(10),
+              width: cardW,
+              padding: EdgeInsets.all(isPhone ? 8 : 10),
               decoration: BoxDecoration(
                 color: Colors.black.withAlpha(90),
                 borderRadius: BorderRadius.circular(16),
@@ -4773,338 +4934,603 @@ class _ClipEmbedState extends State<ClipEmbed> {
                     const Border(left: BorderSide(color: _accent, width: 4)),
               ),
               child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                        widget.fromMe
-                            ? 'You sent a clip'
-                            : '${widget.from} sent a clip',
-                        style: bodyStyle(11.5,
-                            weight: FontWeight.w700, color: Colors.white60)),
-                    const SizedBox(height: 8),
-                    GestureDetector(
-                      onTap: () {
-                        if (_hidden) return;
-                        final box = _thumbKey.currentContext?.findRenderObject()
-                            as RenderBox?;
-                        final rect = (box != null && box.hasSize)
-                            ? (box.localToGlobal(Offset.zero) & box.size)
-                            : null;
-                        if (rect != null) setState(() => _hidden = true);
-                        openClipViewer(
-                          context,
-                          widget.clip,
-                          widget.from,
-                          fromRect: rect,
-                          onDismissed: () {
-                            if (mounted) setState(() => _hidden = false);
-                          },
-                        );
-                      },
-                      child: MouseRegion(
-                        cursor: SystemMouseCursors.click,
-                        child: ClipRRect(
-                          key: _thumbKey,
-                          borderRadius: BorderRadius.circular(12),
-                          child: AspectRatio(
-                            aspectRatio: 16 / 9,
-                            child: ColoredBox(
-                              color: Colors.black,
-                              child: AnimatedOpacity(
-                                duration:
-                                    Duration(milliseconds: _hidden ? 60 : 280),
-                                opacity: _hidden ? 0.0 : 1.0,
-                                child: Stack(fit: StackFit.expand, children: [
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    widget.fromMe
+                        ? 'You sent a clip'
+                        : '${widget.from} sent a clip',
+                    style: bodyStyle(
+                      isPhone ? 11 : 11.5,
+                      weight: FontWeight.w700,
+                      color: Colors.white60,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  GestureDetector(
+                    onTap: () {
+                      if (_hidden) return;
+                      final box = _thumbKey.currentContext?.findRenderObject()
+                          as RenderBox?;
+                      final rect = (box != null && box.hasSize)
+                          ? (box.localToGlobal(Offset.zero) & box.size)
+                          : null;
+                      if (rect != null) setState(() => _hidden = true);
+                      openClipViewer(
+                        context,
+                        widget.clip,
+                        widget.from,
+                        fromRect: rect,
+                        onDismissed: () {
+                          if (mounted) setState(() => _hidden = false);
+                        },
+                      );
+                    },
+                    child: MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      child: ClipRRect(
+                        key: _thumbKey,
+                        borderRadius: BorderRadius.circular(12),
+                        child: AspectRatio(
+                          aspectRatio: 16 / 9,
+                          child: ColoredBox(
+                            color: Colors.black,
+                            child: AnimatedOpacity(
+                              duration:
+                                  Duration(milliseconds: _hidden ? 60 : 280),
+                              opacity: _hidden ? 0.0 : 1.0,
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
                                   const ColoredBox(color: Colors.black),
-                                  Image.network(thumb,
-                                      fit: BoxFit.cover,
-                                      headers: Api.instance.headers,
-                                      errorBuilder: (_, __, ___) =>
-                                          const ColoredBox(
-                                              color: Colors.black38)),
+                                  Image.network(
+                                    thumb,
+                                    fit: BoxFit.cover,
+                                    headers: Api.instance.headers,
+                                    errorBuilder: (_, __, ___) =>
+                                        const ColoredBox(
+                                            color: Colors.black38),
+                                  ),
                                   OverlayCanvas(overlays: s.overlays),
                                   const Center(
                                     child: CircleAvatar(
-                                        radius: 22,
-                                        backgroundColor: Colors.black54,
-                                        child: Icon(Icons.play_arrow_rounded,
-                                            size: 30, color: Colors.white)),
-                                  ),
-                                  Positioned(
-                                    right: 8,
-                                    bottom: 8,
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 7, vertical: 2),
-                                      decoration: BoxDecoration(
-                                          color: Colors.black54,
-                                          borderRadius:
-                                              BorderRadius.circular(8)),
-                                      child: Text(_fmt(s.end - s.start),
-                                          style: bodyStyle(11,
-                                              weight: FontWeight.w700)),
+                                      radius: 22,
+                                      backgroundColor: Colors.black54,
+                                      child: Icon(
+Icons.play_arrow_rounded,
+size: 30,
+color: Colors.white,
+),
+),
+),
+Positioned(
+right: 8,
+bottom: 8,
+child: Container(
+padding: const EdgeInsets.symmetric(
+horizontal: 7, vertical: 2),
+decoration: BoxDecoration(
+color: Colors.black54,
+borderRadius: BorderRadius.circular(8),
+),
+child: Text(
+_fmt(s.end - s.start),
+style: bodyStyle(11,
+weight: FontWeight.w700),
+),
+),
+),
+],
+),
+),
+),
+),
+),
+),
+),
+if (widget.caption.trim().isNotEmpty) ...[
+  SizedBox(height: isPhone ? 8 : 10),
+  Container(
+    width: double.infinity,
+    padding: EdgeInsets.symmetric(
+      horizontal: isPhone ? 10 : 12,
+      vertical: isPhone ? 7 : 8,
+    ),
+    decoration: BoxDecoration(
+      color: widget.fromMe
+          ? _accent.withAlpha(46)
+          : Colors.white.withAlpha(18),
+      borderRadius: BorderRadius.circular(11),
+      border: Border.all(
+        color: widget.activeHighlight && widget.highlightQuery.isNotEmpty
+            ? const Color(0xFFFFD54F)
+            : (widget.fromMe
+                ? _accent.withAlpha(110)
+                : Colors.white.withAlpha(32)),
+        width: widget.activeHighlight && widget.highlightQuery.isNotEmpty
+            ? 1.5
+            : 1.0,
+      ),
+    ),
+    child: Builder(
+      builder: (_) {
+        final rawText = widget.caption.trim();
+        final q = widget.highlightQuery.trim();
+        final baseStyle = bodyStyle(
+          isPhone ? 12.5 : 13.5,
+          weight: FontWeight.w600,
+          height: 1.3,
+        );
+        if (q.isEmpty) return Text(rawText, style: baseStyle);
+        final lower = rawText.toLowerCase();
+        final needle = q.toLowerCase();
+        final spans = <InlineSpan>[];
+        int start = 0;
+        while (true) {
+          final idx = lower.indexOf(needle, start);
+          if (idx < 0) {
+            if (start < rawText.length) {
+              spans.add(TextSpan(text: rawText.substring(start)));
+            }
+            break;
+          }
+          if (idx > start) {
+            spans.add(TextSpan(text: rawText.substring(start, idx)));
+          }
+          spans.add(
+            TextSpan(
+              text: rawText.substring(idx, idx + needle.length),
+              style: TextStyle(
+                backgroundColor: widget.activeHighlight
+                    ? const Color(0xFFFFD54F)
+                    : const Color(0xFFFFD54F).withAlpha(115),
+                color: widget.activeHighlight ? Colors.black : Colors.white,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          );
+          start = idx + needle.length;
+        }
+        return Text.rich(TextSpan(style: baseStyle, children: spans));
+      },
+    ),
+  ),
+],
+SizedBox(height: isPhone ? 8 : 10),
+Container(
+padding: EdgeInsets.all(isPhone ? 8 : 9),
+decoration: BoxDecoration(
+color: Colors.white.withAlpha(14),
+borderRadius: BorderRadius.circular(12),
+border: Border.all(color: Colors.white.withAlpha(28)),
+),
+child: Column(
+crossAxisAlignment: CrossAxisAlignment.stretch,
+children: [
+Row(
+children: [
+SizedBox(
+width: isPhone ? 38 : 44,
+height: isPhone ? 57 : 66,
+child:
+PosterArt(item: info.mediaItem, radius: 7),
+),
+SizedBox(width: isPhone ? 8 : 10),
+Expanded(
+child: Column(
+crossAxisAlignment: CrossAxisAlignment.start,
+children: [
+Text(
+                                    info.displayTitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: bodyStyle(
+                                      isPhone ? 12.5 : 13.5,
+                                      weight: FontWeight.w800,
+                                      height: 1.2,
                                     ),
                                   ),
-                                ]),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (s.title.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: Text(s.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: bodyStyle(12.5, color: Colors.white70)),
-                      ),
-                    if (!widget.fromMe) ...[
-                      const SizedBox(height: 8),
-                      SizedBox(
-                        height: 34,
-                        child: ScrollConfiguration(
-                          behavior: ScrollConfiguration.of(context).copyWith(
-                            scrollbars: false,
-                            dragDevices: {
-                              PointerDeviceKind.touch,
-                              PointerDeviceKind.mouse,
-                              PointerDeviceKind.trackpad,
-                              PointerDeviceKind.stylus,
-                            },
-                          ),
-                          child: ListView.separated(
-                            scrollDirection: Axis.horizontal,
-                            itemCount: _kClipReactionEmojis.length,
-                            separatorBuilder: (_, __) =>
-                                const SizedBox(width: 6),
-                            itemBuilder: (_, i) {
-                              final emoji = _kClipReactionEmojis[i];
-                              final selected = reaction == emoji;
-                              return MouseRegion(
-                                cursor: SystemMouseCursors.click,
-                                child: GestureDetector(
-                                  onTap: () => _react(emoji),
-                                  child: AnimatedContainer(
-                                    duration: const Duration(milliseconds: 140),
-                                    width: 34,
-                                    height: 34,
-                                    alignment: Alignment.center,
-                                    decoration: BoxDecoration(
-                                      color: selected
-                                          ? _accent.withAlpha(80)
-                                          : Colors.white.withAlpha(16),
-                                      shape: BoxShape.circle,
-                                      border: Border.all(
-                                        color:
-                                            selected ? _accent : Colors.white12,
-                                        width: selected ? 1.5 : 1,
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    info.isTv
+                                        ? (info.seasonEpLine.isNotEmpty
+                                            ? info.seasonEpLine
+                                            : 'TV Show')
+                                        : 'Movie',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: bodyStyle(
+                                      isPhone ? 10.5 : 11.5,
+                                      weight: FontWeight.w700,
+                                      color: _accent,
+                                    ),
+                                  ),
+                                  if (info.isTv && info.epTitle.isNotEmpty) ...[
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      info.epTitle,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: bodyStyle(
+                                        isPhone ? 11.5 : 12.5,
+                                        weight: FontWeight.w700,
+                                        color: Colors.white.withAlpha(220),
                                       ),
                                     ),
-                                    child: Text(
-                                      emoji,
-                                      style: const TextStyle(
-                                          fontSize: 18, height: 1.1),
-                                    ),
+                                  ],
+],
+),
+),
+],
+),
+SizedBox(height: isPhone ? 8 : 9),
+                        if (info.isTv) ...[
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _embedBtn(
+                                  label: 'From ${_fmt(s.start)}',
+                                  icon: Icons.play_arrow_rounded,
+                                  filled: true,
+                                  compact: isPhone,
+                                  onTap: () => svc.watchOwn(
+                                    category: s.category,
+                                    path: info.showPath,
+                                    type: MediaType.tv,
+                                    episodePath: s.path,
+                                    start: s.start,
                                   ),
                                 ),
-                              );
-                            },
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: _embedBtn(
+                                  label: 'Watch episode',
+                                  icon: Icons.replay_rounded,
+                                  compact: isPhone,
+                                  onTap: () => svc.watchOwn(
+                                    category: s.category,
+                                    path: info.showPath,
+                                    type: MediaType.tv,
+                                    episodePath: s.path,
+                                    restart: true,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
-                        ),
-                      ),
-                    ],
-                  ]),
-            ),
-            if (reaction != null && reaction.isNotEmpty)
-              Positioned(
-                top: -8,
-                right: -6,
-                child: MouseRegion(
-                  cursor: widget.fromMe
-                      ? MouseCursor.defer
-                      : SystemMouseCursors.click,
-                  child: GestureDetector(
-                    onTap: widget.fromMe ? null : () => _react(reaction),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF1F1533),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: _accent, width: 1.4),
-                        boxShadow: const [
-                          BoxShadow(
-                              color: Colors.black54,
-                              blurRadius: 6,
-                              offset: Offset(0, 2)),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _embedBtn(
+                                  label: 'Watch season',
+                                  icon: Icons.playlist_play_rounded,
+                                  compact: isPhone,
+                                  onTap: () => _watchSeason(
+                                    s,
+                                    info.showPath,
+                                    info.mediaItem,
+                                    info.seasonNum,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: _embedBtn(
+                                  label:
+                                      inWatchlist ? 'Watchlisted' : 'Watchlist',
+                                  icon: inWatchlist
+                                      ? Icons.bookmark_added_rounded
+                                      : Icons.bookmark_add_outlined,
+                                  compact: isPhone,
+                                  onTap: () async {
+                                    await Watchlist.instance
+                                        .toggle(info.mediaItem);
+                                    svc.toast(
+                                      inWatchlist
+                                          ? 'Removed from watchlist'
+                                          : 'Added to watchlist',
+                                    );
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
+                        ] else ...[
+                          _embedBtn(
+                            label: 'Watch from ${_fmt(s.start)}',
+                            icon: Icons.play_arrow_rounded,
+                            filled: true,
+                            compact: isPhone,
+                            onTap: () => svc.watchOwn(
+                              category: s.category,
+                              path: info.showPath,
+                              type: MediaType.movie,
+                              start: s.start,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _embedBtn(
+                                  label: 'From start',
+                                  icon: Icons.replay_rounded,
+                                  compact: isPhone,
+                                  onTap: () => svc.watchOwn(
+                                    category: s.category,
+                                    path: info.showPath,
+                                    type: MediaType.movie,
+                                    restart: true,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: _embedBtn(
+                                  label:
+                                      inWatchlist ? 'Watchlisted' : 'Watchlist',
+                                  icon: inWatchlist
+                                      ? Icons.bookmark_added_rounded
+                                      : Icons.bookmark_add_outlined,
+                                  compact: isPhone,
+                                  onTap: () async {
+                                    await Watchlist.instance
+                                        .toggle(info.mediaItem);
+                                    svc.toast(
+                                      inWatchlist
+                                          ? 'Removed from watchlist'
+                                          : 'Added to watchlist',
+                                    );
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
                         ],
-                      ),
-                      child: Text(
-                        reaction,
-                        style: const TextStyle(fontSize: 16, height: 1.1),
-                      ),
+                      ],
                     ),
                   ),
-                ),
-              ),
-          ],
-        );
-      },
-    );
-  }
+                  if (!widget.fromMe) ...[
+const SizedBox(height: 8),
+SizedBox(
+height: 34,
+child: ScrollConfiguration(
+behavior: ScrollConfiguration.of(context).copyWith(
+scrollbars: false,
+dragDevices: {
+PointerDeviceKind.touch,
+PointerDeviceKind.mouse,
+PointerDeviceKind.trackpad,
+PointerDeviceKind.stylus,
+},
+),
+child: ListView.separated(
+scrollDirection: Axis.horizontal,
+itemCount: _kClipReactionEmojis.length,
+separatorBuilder: (_, __) =>
+const SizedBox(width: 6),
+itemBuilder: (_, i) {
+final emoji = _kClipReactionEmojis[i];
+final selected = reaction == emoji;
+return MouseRegion(
+cursor: SystemMouseCursors.click,
+child: GestureDetector(
+onTap: () => _react(emoji),
+child: AnimatedContainer(
+duration: const Duration(milliseconds: 140),
+width: 34,
+height: 34,
+alignment: Alignment.center,
+decoration: BoxDecoration(
+color: selected
+? _accent.withAlpha(80)
+: Colors.white.withAlpha(16),
+shape: BoxShape.circle,
+border: Border.all(
+color:
+selected ? _accent : Colors.white12,
+width: selected ? 1.5 : 1,
+),
+),
+child: Text(
+emoji,
+style: const TextStyle(
+fontSize: 18, height: 1.1),
+),
+),
+),
+);
+},
+),
+),
+),
+],
+],
+),
+),
+if (reaction != null && reaction.isNotEmpty)
+Positioned(
+top: -8,
+right: -6,
+child: MouseRegion(
+cursor: widget.fromMe
+? MouseCursor.defer
+: SystemMouseCursors.click,
+child: GestureDetector(
+onTap: widget.fromMe ? null : () => _react(reaction),
+child: Container(
+padding: const EdgeInsets.symmetric(
+horizontal: 8, vertical: 4),
+decoration: BoxDecoration(
+color: const Color(0xFF1F1533),
+borderRadius: BorderRadius.circular(14),
+border: Border.all(color: _accent, width: 1.4),
+boxShadow: const [
+BoxShadow(
+color: Colors.black54,
+blurRadius: 6,
+offset: Offset(0, 2),
+),
+],
+),
+child: Text(
+reaction,
+style: const TextStyle(fontSize: 16, height: 1.1),
+),
+),
+),
+),
+),
+],
+);
+},
+);
 }
-
+}
 /// Wraps [SocialAvatar] with a purple gradient ring when [username] has an
 /// active story. Tapping opens the story viewer for that user's stories.
 class StoryAvatar extends StatelessWidget {
-  const StoryAvatar({
-    super.key,
-    required this.username,
-    this.unknown = false,
-    this.size = 40,
-    this.rounded = false,
-    this.online,
-    this.showBadge = false,
-    this.onTap,
-  });
-
-  final String username;
-  final bool unknown;
-  final double size;
-  final bool rounded;
-  final bool? online;
-  final bool showBadge;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final base = SocialAvatar(
-      username: username,
-      unknown: unknown,
-      size: size,
-      rounded: rounded,
-      online: online,
-      showBadge: showBadge,
-    );
-    if (unknown || username.isEmpty) return base;
-
-    void openProfileFallback() {
-      if (onTap != null) {
-        onTap!();
-      } else {
-        SocialService.instance.openProfile(username);
-      }
-    }
-
-    return ListenableBuilder(
-      listenable: Listenable.merge([activeStories, watchedStoryIds]),
-      builder: (context, _) {
-        final u = username.trim().toLowerCase();
-        final watched = watchedStoryIds.value;
-        final userStories = [
-          for (final s in activeStories.value)
-            if (s.user.trim().toLowerCase() == u) s
-        ];
-        final firstUnwatched =
-            userStories.indexWhere((s) => !watched.contains(s.id));
-
-        if (userStories.isEmpty || firstUnwatched < 0) {
-          return MouseRegion(
-            cursor: SystemMouseCursors.click,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: openProfileFallback,
-              child: base,
-            ),
-          );
-        }
-
-        final activeStory = userStories[firstUnwatched];
-        final innerSize = math.max(16.0, size - 7);
-        final miniPfpSize = math.max(13.0, size * 0.36);
-
-        return Tooltip(
-          message: 'Watch ${activeStory.user}\'s story',
-          child: MouseRegion(
-            cursor: SystemMouseCursors.click,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () {
-                if (!SocialService.instance.pinned.value) {
-                  SocialService.instance.panelOpen.value = false;
-                }
-                final ctx = appNavigatorKey.currentContext ?? context;
-                openStoryViewer(ctx, userStories, firstUnwatched);
-              },
-              child: SizedBox(
-                width: size,
-                height: size,
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    Container(
-                      width: size,
-                      height: size,
-                      padding: const EdgeInsets.all(2.2),
-                      decoration: const BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: LinearGradient(
-                          begin: Alignment.topRight,
-                          end: Alignment.bottomLeft,
-                          colors: [
-                            _accent,
-                            Color(0xFF7C4DFF),
-                            Color(0xFFFF4081)
-                          ],
-                        ),
-                      ),
-                      child: Container(
-                        padding: const EdgeInsets.all(1.5),
-                        decoration: const BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Colors.black,
-                        ),
-                        child: ClipOval(
-                          child: Image.network(
-                            activeStory.thumb,
-                            headers: Api.instance.headers,
-                            width: innerSize,
-                            height: innerSize,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => SocialAvatar(
-                              username: username,
-                              size: innerSize,
-                              showFrame: false,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    Positioned(
-                      right: -2,
-                      bottom: -2,
-                      child: Container(
-                        padding: const EdgeInsets.all(1.2),
-                        decoration: const BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Colors.black,
-                        ),
-                        child: SocialAvatar(
-                          username: username,
-                          size: miniPfpSize,
-                          showFrame: false,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
+const StoryAvatar({
+super.key,
+required this.username,
+this.unknown = false,
+this.size = 40,
+this.rounded = false,
+this.online,
+this.showBadge = false,
+this.onTap,
+});
+final String username;
+final bool unknown;
+final double size;
+final bool rounded;
+final bool? online;
+final bool showBadge;
+final VoidCallback? onTap;
+@override
+Widget build(BuildContext context) {
+final base = SocialAvatar(
+username: username,
+unknown: unknown,
+size: size,
+rounded: rounded,
+online: online,
+showBadge: showBadge,
+);
+if (unknown || username.isEmpty) return base;
+void openProfileFallback() {
+if (onTap != null) {
+onTap!();
+} else {
+SocialService.instance.openProfile(username);
+}
+}
+return ListenableBuilder(
+listenable: Listenable.merge([activeStories, watchedStoryIds]),
+builder: (context, _) {
+final u = username.trim().toLowerCase();
+final watched = watchedStoryIds.value;
+final userStories = [
+for (final s in activeStories.value)
+if (s.user.trim().toLowerCase() == u) s
+];
+final firstUnwatched =
+userStories.indexWhere((s) => !watched.contains(s.id));
+if (userStories.isEmpty || firstUnwatched < 0) {
+return MouseRegion(
+cursor: SystemMouseCursors.click,
+child: GestureDetector(
+behavior: HitTestBehavior.opaque,
+onTap: openProfileFallback,
+child: base,
+),
+);
+}
+final activeStory = userStories[firstUnwatched];
+final innerSize = math.max(16.0, size - 7);
+final miniPfpSize = math.max(13.0, size * 0.36);
+return Tooltip(
+message: 'Watch ${activeStory.user}\'s story',
+child: MouseRegion(
+cursor: SystemMouseCursors.click,
+child: GestureDetector(
+behavior: HitTestBehavior.opaque,
+onTap: () {
+if (!SocialService.instance.pinned.value) {
+SocialService.instance.panelOpen.value = false;
+}
+final ctx = appNavigatorKey.currentContext ?? context;
+openStoryViewer(ctx, userStories, firstUnwatched);
+},
+child: SizedBox(
+width: size,
+height: size,
+child: Stack(
+clipBehavior: Clip.none,
+children: [
+Container(
+width: size,
+height: size,
+padding: const EdgeInsets.all(2.2),
+decoration: const BoxDecoration(
+shape: BoxShape.circle,
+gradient: LinearGradient(
+begin: Alignment.topRight,
+end: Alignment.bottomLeft,
+colors: [
+_accent,
+Color(0xFF7C4DFF),
+Color(0xFFFF4081)
+],
+),
+),
+child: Container(
+padding: const EdgeInsets.all(1.5),
+decoration: const BoxDecoration(
+shape: BoxShape.circle,
+color: Colors.black,
+),
+child: ClipOval(
+child: Image.network(
+activeStory.thumb,
+headers: Api.instance.headers,
+width: innerSize,
+height: innerSize,
+fit: BoxFit.cover,
+errorBuilder: (_, __, ___) => SocialAvatar(
+username: username,
+size: innerSize,
+showFrame: false,
+),
+),
+),
+),
+),
+Positioned(
+right: -2,
+bottom: -2,
+child: Container(
+padding: const EdgeInsets.all(1.2),
+decoration: const BoxDecoration(
+shape: BoxShape.circle,
+color: Colors.black,
+),
+child: SocialAvatar(
+username: username,
+size: miniPfpSize,
+showFrame: false,
+),
+),
+),
+],
+),
+),
+),
+),
+);
+},
+);
+}
 }

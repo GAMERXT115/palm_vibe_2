@@ -15,6 +15,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 // shared. Play / pause / seek by ANY participant is mirrored to everyone else,
 // and "Sync now" pulls the session's current state.
 import 'dart:async';
+import 'io_compat.dart';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui
@@ -26,6 +27,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
+import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart';
 import 'package:http/http.dart' as http;
 import 'package:pasteboard/pasteboard.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -52,6 +55,13 @@ import 'widgets.dart';
 
 const Color _accent = Color(0xFFE040FB);
 const Color _panelBase = Color(0xFF120D1F);
+
+/// A phone held sideways: very little height, so the panel packs its rows
+/// tighter. Desktop windows and portrait phones keep the normal sizes.
+bool _tight(BuildContext context) {
+  final s = MediaQuery.of(context).size;
+  return !PlatformEnv.isDesktop && s.width > s.height && s.shortestSide < 600;
+}
 
 /// Backdrop blur of the right panel only (0 = none, ~40 = very frosted).
 /// Change this number to adjust it. Nothing else in the app uses it.
@@ -273,6 +283,7 @@ class ReplyRef {
     required this.from,
     required this.text,
     this.hasImage = false,
+    this.hasVideo = false,
     this.hasClip = false,
     this.hasSticker = false,
   });
@@ -281,6 +292,7 @@ class ReplyRef {
   final String from;
   final String text;
   final bool hasImage;
+  final bool hasVideo;
   final bool hasClip;
   final bool hasSticker;
 
@@ -292,6 +304,7 @@ class ReplyRef {
     if (t.isNotEmpty) return t;
     if (hasSticker) return 'Sticker';
     if (hasClip) return 'Clip';
+    if (hasVideo) return 'Video';
     if (hasImage) return 'Photo';
     return 'Message';
   }
@@ -301,6 +314,7 @@ class ReplyRef {
         'from': from,
         'text': text,
         'hasImage': hasImage,
+        'hasVideo': hasVideo,
         'hasClip': hasClip,
       };
 
@@ -309,6 +323,7 @@ class ReplyRef {
         from: m.from,
         text: m.text,
         hasImage: m.imageUrl.isNotEmpty,
+        hasVideo: m.videoUrl.isNotEmpty,
         hasClip: m.clip != null,
         hasSticker: m.stickerUrl.isNotEmpty,
       );
@@ -318,6 +333,7 @@ class ReplyRef {
         from: '${j['from'] ?? ''}',
         text: '${j['text'] ?? ''}',
         hasImage: j['hasImage'] == true,
+        hasVideo: j['hasVideo'] == true,
         hasClip: j['hasClip'] == true,
         hasSticker: j['hasSticker'] == true,
       );
@@ -347,11 +363,13 @@ class ChatMsg {
     required this.to,
     required this.text,
     required this.imageUrl,
+    this.videoUrl = '',
     this.stickerUrl = '',
     required this.at,
     this.invite,
     this.clip,
     this.replyTo,
+    this.forwarded = false,
     this.reaction = '',
     this.deliveredAt = 0,
     this.readAt = 0,
@@ -362,6 +380,7 @@ class ChatMsg {
   final String to;
   final String text;
   final String imageUrl;
+  final String videoUrl;
   final String stickerUrl;
   final int at;
   final InviteInfo? invite;
@@ -369,6 +388,7 @@ class ChatMsg {
   /// A clip (source file + range + overlays) sent from the clip editor or a story.
   final Map<String, dynamic>? clip;
   final ReplyRef? replyTo;
+  final bool forwarded;
   final String reaction;
 
   /// Receipts, ms since epoch (0 = not yet). Delivered = the other person's app
@@ -385,7 +405,7 @@ class ChatMsg {
   bool get mine => from.toLowerCase() == Api.instance.username.toLowerCase();
 
   bool get isBigEmoji {
-    if (invite != null || clip != null || imageUrl.isNotEmpty) return false;
+    if (invite != null || clip != null || imageUrl.isNotEmpty || videoUrl.isNotEmpty) return false;
     final t = text.trim();
     if (t.isEmpty || t.length > 16 || t.contains(' ')) return false;
     return !RegExp(r'[A-Za-z0-9\[\]@/_]').hasMatch(t);
@@ -397,6 +417,7 @@ class ChatMsg {
         to: '${j['to'] ?? ''}',
         text: '${j['text'] ?? ''}',
         imageUrl: '${j['image'] ?? ''}',
+        videoUrl: '${j['video'] ?? ''}',
         stickerUrl: '${j['sticker'] ?? ''}',
         at: (j['at'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch,
         invite:
@@ -406,6 +427,7 @@ class ChatMsg {
             : null,
         replyTo:
             j['replyTo'] is Map ? ReplyRef.fromJson(j['replyTo'] as Map) : null,
+        forwarded: j['forwarded'] == true,
         reaction: '${j['reaction'] ?? ''}',
         deliveredAt: (j['deliveredAt'] as num?)?.toInt() ?? 0,
         readAt: (j['readAt'] as num?)?.toInt() ?? 0,
@@ -462,6 +484,7 @@ class ChatMsg {
     if (se != null) return 'Shared: ${se.showName} S${se.season}E${se.episode}';
     if (stickerUrl.isNotEmpty && text.isEmpty) return 'Sticker';
     if (clip != null && text.isEmpty) return 'Clip';
+    if (videoUrl.isNotEmpty && text.isEmpty) return 'Video';
     if (imageUrl.isNotEmpty && text.isEmpty) return 'Photo';
     return text;
   }
@@ -634,6 +657,7 @@ class SocialService extends ChangeNotifier {
   final ValueNotifier<int> chatSearchTrigger = ValueNotifier(0);
   final ValueNotifier<int> chatReplyTrigger = ValueNotifier(0);
   final ValueNotifier<String?> viewing = ValueNotifier(null);
+  final ValueNotifier<String?> viewingVideo = ValueNotifier(null);
   final ValueNotifier<({String text, int serial, bool error})?> statusToast =
       ValueNotifier(null);
   final StreamController<Map<String, dynamic>> wsEvents =
@@ -729,6 +753,7 @@ class SocialService extends ChangeNotifier {
   final Map<String, int> mutedUntil = {};
   final ValueNotifier<String?> mutePromptUser = ValueNotifier(null);
   final ValueNotifier<String?> deletePromptUser = ValueNotifier(null);
+  final ValueNotifier<ChatMsg?> forwardMsg = ValueNotifier(null);
   String? currentChat;
   String? profileUser;
   String? _chatBeforeProfile;
@@ -1377,6 +1402,27 @@ class SocialService extends ChangeNotifier {
     await _fire('/api/social/stickers/delete', {'id': id});
   }
 
+  List<SocialUser> sortedFriendsByRecent() {
+    final lastAt = <String, int>{};
+    for (final c in conversations) {
+      final at = c.last?.at ?? 0;
+      if (at > 0) {
+        lastAt[c.user.username.trim().toLowerCase()] = at;
+      }
+    }
+    final list = [
+      for (final f in friends)
+        if (!f.unknown) f,
+    ];
+    list.sort((a, b) {
+      final ta = lastAt[a.username.trim().toLowerCase()] ?? 0;
+      final tb = lastAt[b.username.trim().toLowerCase()] ?? 0;
+      if (ta != tb) return tb.compareTo(ta);
+      return a.username.toLowerCase().compareTo(b.username.toLowerCase());
+    });
+    return list;
+  }
+
   SocialUser userFor(String username) {
     for (final f in friends) {
       if (f.username == username) return f;
@@ -1716,11 +1762,13 @@ class SocialService extends ChangeNotifier {
     String to, {
     String text = '',
     Uint8List? image,
+    Uint8List? video,
     String? stickerUrl,
     String? inviteSessionId,
     Map<String, dynamic>? clip,
     String? storyId,
     ReplyRef? replyTo,
+    bool forwarded = false,
   }) async {
     final clientId =
         '${DateTime.now().microsecondsSinceEpoch}_${math.Random().nextInt(999999)}';
@@ -1729,11 +1777,13 @@ class SocialService extends ChangeNotifier {
       'text': text,
       'clientId': clientId,
       if (image != null) 'image': base64Encode(image),
+      if (video != null) 'video': base64Encode(video),
       if (stickerUrl != null && stickerUrl.isNotEmpty) 'sticker': stickerUrl,
       if (inviteSessionId != null) 'sessionId': inviteSessionId,
       if (clip != null) 'clip': clip,
       if (storyId != null) 'storyId': storyId,
       if (replyTo != null) 'replyTo': replyTo.toJson(),
+      if (forwarded) 'forwarded': true,
     };
 
     for (var attempt = 0; attempt < 3; attempt++) {
@@ -1751,6 +1801,63 @@ class SocialService extends ChangeNotifier {
       }
     }
     return 'Could not reach the server.';
+  }
+
+  Future<String?> forwardMessage(ChatMsg msg, List<String> recipients) async {
+    if (recipients.isEmpty) return 'Pick at least one friend.';
+    Uint8List? imgBytes;
+    Uint8List? vidBytes;
+
+    try {
+      if (msg.imageUrl.isNotEmpty) {
+        final r = await http
+            .get(Uri.parse(_mediaUrl(msg.imageUrl)), headers: Api.instance.headers)
+            .timeout(const Duration(seconds: 30));
+        if (r.statusCode == 200 && r.bodyBytes.isNotEmpty) {
+          imgBytes = r.bodyBytes;
+        } else {
+          return 'Could not load that photo to forward.';
+        }
+      }
+      if (msg.videoUrl.isNotEmpty) {
+        final r = await http
+            .get(Uri.parse(_mediaUrl(msg.videoUrl)), headers: Api.instance.headers)
+            .timeout(const Duration(seconds: 60));
+        if (r.statusCode == 200 && r.bodyBytes.isNotEmpty) {
+          vidBytes = r.bodyBytes;
+        } else {
+          return 'Could not load that video to forward.';
+        }
+      }
+    } catch (_) {
+      return 'Could not download media to forward.';
+    }
+
+    String? firstErr;
+    var okCount = 0;
+    for (final to in recipients) {
+      final err = await sendMessage(
+        to,
+        text: msg.invite != null ? '' : msg.text,
+        image: imgBytes,
+        video: vidBytes,
+        stickerUrl: msg.stickerUrl.isNotEmpty ? msg.stickerUrl : null,
+        clip: msg.clip,
+        forwarded: true,
+      );
+      if (err == null) {
+        okCount++;
+      } else {
+        firstErr ??= err;
+      }
+    }
+    if (okCount > 0) {
+      toast(okCount == 1
+          ? 'Forwarded to ${recipients.first}'
+          : 'Forwarded to $okCount friends');
+      return null;
+    }
+    return firstErr ?? 'Could not forward message.';
   }
 
   static bool _isAnimatedImage(Uint8List b) {
@@ -2599,7 +2706,7 @@ class _Section extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(4, 14, 4, 6),
+        padding: EdgeInsets.fromLTRB(4, _tight(context) ? 8 : 14, 4, 6),
         child: Text(title.toUpperCase(),
             style: bodyStyle(11, weight: FontWeight.w800, color: Colors.white54)
                 .copyWith(letterSpacing: 1.2)),
@@ -2842,14 +2949,14 @@ class _GlassTabsState<T> extends State<_GlassTabs<T>>
                     borderRadius: BorderRadius.circular(999),
                     onTap: () => widget.onChanged(entries[i].key),
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 13,
-                        vertical: 8,
+                      padding: EdgeInsets.symmetric(
+                        horizontal: _tight(context) ? 11 : 13,
+                        vertical: _tight(context) ? 5 : 8,
                       ),
                       child: AnimatedDefaultTextStyle(
                         duration: const Duration(milliseconds: 220),
                         style: bodyStyle(
-                          13,
+                          _tight(context) ? 12 : 13,
                           weight: FontWeight.w800,
                           color: entries[i].key == widget.value
                               ? Colors.white
@@ -3107,6 +3214,8 @@ class _ChatPageState extends State<_ChatPage> {
   String _flashMsgId = '';
   Timer? _flashMsgT;
   Uint8List? _pending;
+  Uint8List? _pendingVideo;
+  String _pendingVideoName = '';
   bool _sending = false;
   bool _drop = false;
   bool _showScrollBottom = false;
@@ -3116,6 +3225,7 @@ class _ChatPageState extends State<_ChatPage> {
   bool _makingSticker = false;
   Uint8List? _previewOriginal;
   Uint8List? _previewCutout;
+  bool _previewSaveOnly = false;
   String? _error;
   Timer? _cmdDeb;
   String _cmdMode = '';
@@ -3380,19 +3490,56 @@ class _ChatPageState extends State<_ChatPage> {
     _focus.requestFocus();
   }
 
+  static bool _isVideoName(String name) {
+    final l = name.toLowerCase();
+    return l.endsWith('.mp4') ||
+        l.endsWith('.mov') ||
+        l.endsWith('.webm') ||
+        l.endsWith('.avi') ||
+        l.endsWith('.m4v');
+  }
+
   Future<void> _attach(Uint8List raw) async {
     final bytes = await SocialService.prepareImage(raw);
-    if (mounted) setState(() => _pending = bytes);
+    if (mounted) {
+      setState(() {
+        _pending = bytes;
+        _pendingVideo = null;
+        _pendingVideoName = '';
+        _error = null;
+      });
+    }
+  }
+
+  Future<void> _attachVideo(Uint8List raw, String name) async {
+    if (raw.length > 50 * 1024 * 1024) {
+      if (mounted) setState(() => _error = 'Video must be under 50 MB.');
+      return;
+    }
+    if (mounted) {
+      setState(() {
+        _pendingVideo = raw;
+        _pendingVideoName = name;
+        _pending = null;
+        _error = null;
+      });
+    }
   }
 
   Future<void> _pick() async {
-    // the file window takes focus and the mouse leaves the app: keep the panel open
     svc.holdOpen.value = true;
     try {
-      final PlatformFile? f = await FilePicker.pickFile(type: FileType.image);
-      if (f != null) await _attach(await f.readAsBytes());
+      final PlatformFile? f = await FilePicker.pickFile(type: FileType.media);
+      if (f != null) {
+        final bytes = await f.readAsBytes();
+        if (_isVideoName(f.name)) {
+          await _attachVideo(bytes, f.name);
+        } else {
+          await _attach(bytes);
+        }
+      }
     } catch (_) {
-      if (mounted) setState(() => _error = 'Could not open that picture.');
+      if (mounted) setState(() => _error = 'Could not open that media file.');
     } finally {
       if (mounted) _focus.requestFocus();
       await Future<void>.delayed(const Duration(milliseconds: 250));
@@ -3402,9 +3549,40 @@ class _ChatPageState extends State<_ChatPage> {
 
   Future<void> _pasteImage() async {
     try {
-      final bytes = await Pasteboard.image;
+      Uint8List? bytes = await Pasteboard.image;
+      if ((bytes == null || bytes.isEmpty) && !PlatformEnv.isWeb) {
+        final files = await Pasteboard.files();
+        if (files.isNotEmpty) {
+          final p = files.first;
+          final lower = p.toLowerCase();
+          if (_isVideoName(lower)) {
+            if (_stickerTrayOpen) {
+              if (mounted) {
+                setState(() => _error = 'Only pictures can become stickers.');
+              }
+              return;
+            }
+            final vBytes = await File(p).readAsBytes();
+            final name = p.split(RegExp(r'[\\/]')).last;
+            await _attachVideo(vBytes, name);
+            return;
+          }
+          if (lower.endsWith('.png') ||
+              lower.endsWith('.jpg') ||
+              lower.endsWith('.jpeg') ||
+              lower.endsWith('.gif') ||
+              lower.endsWith('.webp') ||
+              lower.endsWith('.bmp')) {
+            bytes = await File(p).readAsBytes();
+          }
+        }
+      }
       if (bytes != null && bytes.isNotEmpty) {
-        await _startStickerPreview(bytes: bytes);
+        if (_stickerTrayOpen) {
+          await _startStickerPreview(bytes: bytes);
+        } else {
+          await _attach(bytes);
+        }
       }
     } catch (_) {}
   }
@@ -3412,10 +3590,11 @@ class _ChatPageState extends State<_ChatPage> {
   Future<void> _send() async {
     final raw = _text.text.trim();
     final image = _pending;
+    final video = _pendingVideo;
     final reply = _replyTo;
-    if (_sending || (raw.isEmpty && image == null)) return;
+    if (_sending || (raw.isEmpty && image == null && video == null)) return;
     final atMatch = RegExp(r'^@([A-Za-z0-9_]{3,20})$').firstMatch(raw);
-    final text = (atMatch != null && image == null)
+    final text = (atMatch != null && image == null && video == null)
         ? '[pv_user:${atMatch.group(1)}]'
         : raw;
     setState(() {
@@ -3423,13 +3602,15 @@ class _ChatPageState extends State<_ChatPage> {
       _error = null;
     });
     final err = await svc.sendMessage(widget.user,
-        text: text, image: image, replyTo: reply);
+        text: text, image: image, video: video, replyTo: reply);
     if (!mounted) return;
     setState(() {
       _sending = false;
       if (err == null) {
         _text.clear();
         _pending = null;
+        _pendingVideo = null;
+        _pendingVideoName = '';
         _replyTo = null;
       } else {
         _error = err;
@@ -3563,9 +3744,13 @@ class _ChatPageState extends State<_ChatPage> {
     final current = total == 0 ? 0 : (_matchCursor.clamp(0, total - 1) + 1);
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+      padding: EdgeInsets.fromLTRB(
+          _tight(context) ? 10 : 12,
+          _tight(context) ? 2 : 4,
+          _tight(context) ? 10 : 12,
+          _tight(context) ? 3 : 6),
       child: Container(
-        height: 36,
+        height: _tight(context) ? 30 : 36,
         padding: const EdgeInsets.symmetric(horizontal: 10),
         decoration: BoxDecoration(
           color: Colors.white.withAlpha(18),
@@ -3692,7 +3877,19 @@ class _ChatPageState extends State<_ChatPage> {
             }
             final bytes = await f.readAsBytes();
             if (bytes.isEmpty) return;
-            await _startStickerPreview(bytes: bytes);
+            if (_isVideoName(f.name)) {
+              if (_stickerTrayOpen) {
+                setState(() => _error = 'Only pictures can become stickers.');
+              } else {
+                await _attachVideo(bytes, f.name);
+              }
+              return;
+            }
+            if (_stickerTrayOpen) {
+              await _startStickerPreview(bytes: bytes);
+            } else {
+              await _attach(bytes);
+            }
           },
           child: Stack(children: [
             Column(children: [
@@ -3738,6 +3935,9 @@ class _ChatPageState extends State<_ChatPage> {
                                     activeHighlight: isActive,
                                     onReply: !locked
                                         ? () => _replyToMessage(msg)
+                                        : null,
+                                    onForward: msg.invite == null
+                                        ? () => svc.forwardMsg.value = msg
                                         : null,
                                     onTapQuote: msg.replyTo != null
                                         ? () =>
@@ -3812,7 +4012,9 @@ class _ChatPageState extends State<_ChatPage> {
                     ),
                     child: Center(
                       child: Text(
-                          'Drop photo to preview As-Is vs No-BG sticker',
+                          _stickerTrayOpen
+                              ? 'Drop photo to preview As-Is vs No-BG sticker'
+                              : 'Drop photo or video to attach',
                           style: bodyStyle(14, weight: FontWeight.w800)),
                     ),
                   ),
@@ -3827,7 +4029,8 @@ class _ChatPageState extends State<_ChatPage> {
   /// Round Send button that widens into an "Invite" pill while the box is empty
   /// and I am hosting something friends can be invited to.
   Widget _actionButton() {
-    final hasContent = _text.text.trim().isNotEmpty || _pending != null;
+    final hasContent =
+        _text.text.trim().isNotEmpty || _pending != null || _pendingVideo != null;
     final canInvite = svc.mySession != null && svc.visibility.canInvite;
     final showInvite = !hasContent && canInvite;
 
@@ -4181,13 +4384,14 @@ class _ChatPageState extends State<_ChatPage> {
   Widget _emojiStrip() {
     final cd = svc.emojiCooldownRemaining(widget.user);
     final cooling = cd > 0;
+    final tight = _tight(context);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 7),
+      padding: EdgeInsets.only(bottom: tight ? 3 : 7),
       child: Row(
         children: [
           Expanded(
             child: SizedBox(
-              height: 32,
+              height: tight ? 26 : 32,
               child: Opacity(
                 opacity: cooling ? 0.42 : 1.0,
                 child: ScrollConfiguration(
@@ -4217,8 +4421,8 @@ class _ChatPageState extends State<_ChatPage> {
                         child: GestureDetector(
                           onTap: cooling ? null : () => _sendQuickEmoji(emoji),
                           child: Container(
-                            width: 32,
-                            height: 32,
+                            width: tight ? 26 : 32,
+                            height: tight ? 26 : 32,
                             alignment: Alignment.center,
                             decoration: BoxDecoration(
                               color: Colors.white.withAlpha(14),
@@ -4228,7 +4432,7 @@ class _ChatPageState extends State<_ChatPage> {
                             ),
                             child: Text(
                               emoji,
-                              style: const TextStyle(fontSize: 17, height: 1.1),
+                              style: TextStyle(fontSize: tight ? 14 : 17, height: 1.1),
                             ),
                           ),
                         ),
@@ -4259,6 +4463,46 @@ class _ChatPageState extends State<_ChatPage> {
     );
   }
 
+  Future<void> _captureFrameSticker() async {
+    final hub = PlayerHub.instance;
+    if (_makingSticker || !hub.isPlayerOpen || !hub.hasMedia) return;
+    setState(() {
+      _stickerTrayOpen = true;
+      _makingSticker = true;
+      _previewSaveOnly = true;
+      _previewOriginal = null;
+      _previewCutout = null;
+      _error = null;
+    });
+    try {
+      final raw = await hub.player.screenshot(format: 'image/png');
+      if (!mounted) return;
+      if (raw == null || raw.isEmpty) {
+        setState(() {
+          _makingSticker = false;
+          _previewSaveOnly = false;
+          _error = 'Could not capture the current video frame.';
+        });
+        return;
+      }
+      setState(() => _previewOriginal = raw);
+      final cut = await svc.cutoutStickerBytes(raw);
+      if (!mounted) return;
+      setState(() {
+        _makingSticker = false;
+        _previewCutout = cut;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _makingSticker = false;
+          _previewSaveOnly = false;
+          _error = 'Could not capture frame sticker.';
+        });
+      }
+    }
+  }
+
   Future<void> _pickNewSticker() async {
     svc.holdOpen.value = true;
     try {
@@ -4278,6 +4522,7 @@ class _ChatPageState extends State<_ChatPage> {
     setState(() {
       _stickerTrayOpen = true;
       _makingSticker = true;
+      _previewSaveOnly = false;
       _previewOriginal = bytes;
       _previewCutout = null;
       _error = null;
@@ -4313,8 +4558,10 @@ class _ChatPageState extends State<_ChatPage> {
 
   Future<void> _choosePreviewSticker(Uint8List chosenBytes) async {
     if (_sending) return;
+    final saveOnly = _previewSaveOnly;
     setState(() {
       _sending = true;
+      _previewSaveOnly = false;
       _previewOriginal = null;
       _previewCutout = null;
     });
@@ -4322,7 +4569,11 @@ class _ChatPageState extends State<_ChatPage> {
     if (!mounted) return;
     setState(() => _sending = false);
     if (created != null) {
-      await _sendSticker(created.url);
+      if (saveOnly) {
+        await svc.favoriteSticker(created.id);
+      } else {
+        await _sendSticker(created.url);
+      }
     }
   }
 
@@ -4414,7 +4665,8 @@ class _ChatPageState extends State<_ChatPage> {
                       _choosePreviewSticker(bytes);
                     },
                     icon: const Icon(Icons.send_rounded, size: 16),
-                    label: Text('Send Sticker',
+                    label: Text(
+                        _previewSaveOnly ? 'Save Sticker' : 'Send Sticker',
                         style: bodyStyle(12.5, weight: FontWeight.w800)),
                   ),
                 ],
@@ -4787,7 +5039,7 @@ class _ChatPageState extends State<_ChatPage> {
   }
 
   Widget _stickerTray() {
-    final recent = svc.recentStickers.take(19).toList();
+    final recent = svc.recentStickers.take(14).toList();
     final hasPreview =
         _previewOriginal != null || _previewCutout != null || _makingSticker;
     return TweenAnimationBuilder<double>(
@@ -4814,7 +5066,7 @@ class _ChatPageState extends State<_ChatPage> {
       child: Container(
         margin: const EdgeInsets.only(top: 10),
         padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
-        constraints: const BoxConstraints(maxHeight: 310),
+        constraints: BoxConstraints(maxHeight: _tight(context) ? 150 : 310),
         decoration: BoxDecoration(
           color: Colors.white.withAlpha(14),
           borderRadius: BorderRadius.circular(18),
@@ -4838,7 +5090,9 @@ class _ChatPageState extends State<_ChatPage> {
                             : _qrMode == 'done'
                                 ? 'Import Complete'
                                 : hasPreview
-                                    ? 'Choose version to send'
+                                    ? (_previewSaveOnly
+                                        ? 'Choose version to save'
+                                        : 'Choose version to send')
                                     : 'Stickers (drag & drop or paste photo)',
                     style: bodyStyle(11,
                         weight: FontWeight.w700, color: Colors.white70),
@@ -4885,6 +5139,7 @@ class _ChatPageState extends State<_ChatPage> {
                         _previewOriginal = null;
                         _previewCutout = null;
                         _makingSticker = false;
+                        _previewSaveOnly = false;
                       }),
                       child: const Icon(Icons.close_rounded,
                           size: 16, color: Colors.white54),
@@ -4961,7 +5216,7 @@ class _ChatPageState extends State<_ChatPage> {
                                     mainAxisSpacing: 8,
                                     crossAxisSpacing: 8,
                                   ),
-                                  itemCount: recent.length + 1,
+                                  itemCount: recent.length + 2,
                                   itemBuilder: (_, i) {
                                     if (i == 0) {
                                       return MouseRegion(
@@ -4997,9 +5252,78 @@ class _ChatPageState extends State<_ChatPage> {
                                         ),
                                       );
                                     }
-                                    return _stickerTile(recent[i - 1],
-                                        allowDelete: false);
-                                  },
+                                    if (i == 1) {
+                                      return ListenableBuilder(
+                                        listenable: PlayerHub.instance,
+                                        builder: (_, __) {
+                                          final hub = PlayerHub.instance;
+                                          final canFrame = hub.isPlayerOpen &&
+                                              hub.hasMedia &&
+                                              !_makingSticker;
+                                          return Opacity(
+                                            opacity: canFrame ? 1.0 : 0.38,
+                                            child: MouseRegion(
+                                              cursor: canFrame
+                                                  ? SystemMouseCursors.click
+                                                  : SystemMouseCursors.basic,
+                                              child: GestureDetector(
+                                                onTap: canFrame
+                                                    ? _captureFrameSticker
+                                                    : null,
+                                                child: Container(
+                                                  decoration: BoxDecoration(
+                                                    color: canFrame
+                                                        ? _accent.withAlpha(35)
+                                                        : Colors.white
+                                                            .withAlpha(12),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            14),
+                                                    border: Border.all(
+                                                      color: canFrame
+                                                          ? _accent
+                                                              .withAlpha(140)
+                                                          : Colors.white
+                                                              .withAlpha(35),
+                                                    ),
+                                                  ),
+                                                  child: Column(
+                                                    mainAxisAlignment:
+                                                        MainAxisAlignment
+                                                            .center,
+                                                    children: [
+                                                      Icon(
+                                                        Icons
+                                                            .crop_free_rounded,
+                                                        size: 20,
+                                                        color: canFrame
+                                                            ? Colors.white
+                                                            : Colors.white54,
+                                                      ),
+                                                      const SizedBox(height: 2),
+                                                      Text(
+                                                        'Frame',
+                                                        style: bodyStyle(
+                                                        10.5,
+weight:
+FontWeight.w800,
+color: canFrame
+? Colors.white
+: Colors.white54,
+),
+),
+],
+),
+),
+),
+),
+);
+},
+);
+}
+return _stickerTile(recent[i - 2],
+allowDelete: false);
+},
                                 ),
                                 Padding(
                                   padding:
@@ -5192,7 +5516,11 @@ class _ChatPageState extends State<_ChatPage> {
 
   Widget _composer() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+      padding: EdgeInsets.fromLTRB(
+          _tight(context) ? 8 : 12,
+          _tight(context) ? 2 : 4,
+          _tight(context) ? 8 : 12,
+          _tight(context) ? 5 : 12),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         _commandPopup(),
         _replyBanner(),
@@ -5225,14 +5553,81 @@ class _ChatPageState extends State<_ChatPage> {
               ]),
             ),
           ),
+        if (_pendingVideo != null)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 8, left: 4),
+              child: Stack(clipBehavior: Clip.none, children: [
+                Container(
+                  constraints: const BoxConstraints(maxWidth: 250),
+                  padding: const EdgeInsets.fromLTRB(10, 8, 12, 8),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withAlpha(22),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: _accent.withAlpha(140)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.videocam_rounded,
+                          size: 20, color: _accent),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              _pendingVideoName.isEmpty
+                                  ? 'Video attachment'
+                                  : _pendingVideoName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: bodyStyle(12, weight: FontWeight.w800),
+                            ),
+                            Text(
+                              '${(_pendingVideo!.length / (1024 * 1024)).toStringAsFixed(1)} MB',
+                              style: bodyStyle(10.5, color: Colors.white60),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Positioned(
+                  right: -8,
+                  top: -8,
+                  child: GestureDetector(
+                    onTap: () => setState(() {
+                      _pendingVideo = null;
+                      _pendingVideoName = '';
+                    }),
+                    child: Container(
+                      width: 22,
+                      height: 22,
+                      decoration: const BoxDecoration(
+                          color: Colors.black87, shape: BoxShape.circle),
+                      child: const Icon(Icons.close_rounded,
+                          size: 14, color: Colors.white),
+                    ),
+                  ),
+                ),
+              ]),
+            ),
+          ),
         Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
           _Icon(Icons.add_photo_alternate_rounded, _pick, size: 21),
           _Icon(
             Icons.sticky_note_2_rounded,
             () {
               setState(() => _stickerTrayOpen = !_stickerTrayOpen);
-              if (_stickerTrayOpen && svc.stickers.isEmpty) {
-                unawaited(svc.loadStickers());
+              if (_stickerTrayOpen) {
+                _focus.requestFocus();
+                if (svc.stickers.isEmpty) {
+                  unawaited(svc.loadStickers());
+                }
               }
             },
             active: _stickerTrayOpen,
@@ -5472,12 +5867,14 @@ class _Bubble extends StatefulWidget {
     this.highlightQuery = '',
     this.activeHighlight = false,
     this.onReply,
+    this.onForward,
     this.onTapQuote,
   });
   final ChatMsg msg;
   final String highlightQuery;
   final bool activeHighlight;
   final VoidCallback? onReply;
+  final VoidCallback? onForward;
   final VoidCallback? onTapQuote;
 
   @override
@@ -5486,6 +5883,7 @@ class _Bubble extends StatefulWidget {
 
 class _BubbleState extends State<_Bubble> {
   bool _expanded = false;
+  bool _hovering = false;
 
   Widget _highlightedText(String text, String query, bool active) {
     final base = bodyStyle(13.5, height: 1.3);
@@ -5536,16 +5934,91 @@ class _BubbleState extends State<_Bubble> {
     final hasBubble = !isSpecialCard &&
         !isBigEmoji &&
         !hasSticker &&
-        (msg.text.isNotEmpty || msg.imageUrl.isNotEmpty);
+        msg.clip == null &&
+        (msg.text.isNotEmpty ||
+            msg.imageUrl.isNotEmpty ||
+            msg.videoUrl.isNotEmpty);
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
-      child: Align(
-        alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-        child: Column(
+    final canForward = widget.onForward != null;
+    final fwdBtn = canForward
+        ? AnimatedOpacity(
+            duration: const Duration(milliseconds: 130),
+            opacity: _hovering ? 1.0 : 0.0,
+            child: IgnorePointer(
+              ignoring: !_hovering,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: Tooltip(
+                  message: 'Forward',
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      onTap: widget.onForward,
+                      child: Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Colors.white.withAlpha(22),
+                          border: Border.all(color: Colors.white.withAlpha(38)),
+                        ),
+                        child: const Icon(
+                          Icons.shortcut_rounded,
+                          size: 15,
+                          color: Colors.white70,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          )
+        : const SizedBox.shrink();
+
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovering = true),
+      onExit: (_) => setState(() => _hovering = false),
+      child: GestureDetector(
+        onSecondaryTap: widget.onForward,
+        onLongPress: widget.onForward,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: Row(
+            mainAxisAlignment:
+                mine ? MainAxisAlignment.end : MainAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              if (mine) fwdBtn,
+              Flexible(
+                child: Column(
           crossAxisAlignment:
               mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
           children: [
+            if (msg.forwarded &&
+                !isSpecialCard &&
+                !hasSticker &&
+                msg.invite == null &&
+                (msg.clip != null ||
+                    msg.imageUrl.isNotEmpty ||
+                    msg.videoUrl.isNotEmpty ||
+                    msg.text.trim().isNotEmpty))
+              Padding(
+                padding: const EdgeInsets.only(bottom: 3, left: 6, right: 6),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.shortcut_rounded,
+                        size: 11, color: Colors.white38),
+                    const SizedBox(width: 4),
+                    Text(
+                      'Forwarded',
+                      style: bodyStyle(10.5,
+                          weight: FontWeight.w600, color: Colors.white38),
+                    ),
+                  ],
+                ),
+              ),
             if (msg.invite != null)
               InviteEmbed(invite: msg.invite!, fromMe: mine),
             if (sharedUser != null)
@@ -5622,6 +6095,9 @@ class _BubbleState extends State<_Bubble> {
                         fromMe: mine,
                         msgId: msg.id,
                         peer: mine ? msg.to : msg.from,
+                        caption: msg.text,
+                        highlightQuery: widget.highlightQuery,
+                        activeHighlight: widget.activeHighlight,
                       ),
                     ],
                   ),
@@ -5889,10 +6365,18 @@ class _BubbleState extends State<_Bubble> {
                               ),
                             ),
                           ),
+                        if (msg.videoUrl.isNotEmpty)
+                          _ChatVideoPlayer(url: _mediaUrl(msg.videoUrl)),
                         if (msg.text.isNotEmpty)
                           Padding(
                             padding: EdgeInsets.fromLTRB(
-                                4, msg.imageUrl.isNotEmpty ? 6 : 2, 4, 2),
+                                4,
+                                (msg.imageUrl.isNotEmpty ||
+                                        msg.videoUrl.isNotEmpty)
+                                    ? 6
+                                    : 2,
+                                4,
+                                2),
                             child: _highlightedText(
                               msg.text,
                               widget.highlightQuery,
@@ -5926,6 +6410,11 @@ class _BubbleState extends State<_Bubble> {
             ),
             if (mine) _ReceiptDetails(msg: msg, expanded: _expanded),
           ],
+                ),
+              ),
+              if (!mine) fwdBtn,
+            ],
+          ),
         ),
       ),
     );
@@ -5952,8 +6441,10 @@ class _PanelBodyState extends State<_PanelBody> {
     final inChat = chat != null;
     final inProfile = prof != null;
     final user = inChat ? svc.userFor(chat) : null;
+    final tight = _tight(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 12, 10, 4),
+      padding: EdgeInsets.fromLTRB(
+          tight ? 10 : 14, tight ? 4 : 12, tight ? 6 : 10, tight ? 0 : 4),
       child: Row(children: [
         if (inChat || inProfile || _inviting)
           _Icon(Icons.arrow_back_rounded, () {
@@ -6015,7 +6506,7 @@ class _PanelBodyState extends State<_PanelBody> {
                   : (_inviting ? 'Invite friends' : 'Friends & Chat'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: displayStyle(inProfile || _inviting ? 16 : 19),
+              style: displayStyle(inProfile || _inviting ? 16 : (tight ? 15 : 19)),
             ),
           ),
         ValueListenableBuilder<bool>(
@@ -6039,7 +6530,9 @@ class _PanelBodyState extends State<_PanelBody> {
     final s = svc.mySession;
     if (s == null) return const SizedBox.shrink();
     return Container(
-      margin: const EdgeInsets.fromLTRB(14, 6, 14, 4),
+      margin: EdgeInsets.fromLTRB(_tight(context) ? 10 : 14,
+          _tight(context) ? 3 : 6, _tight(context) ? 10 : 14,
+          _tight(context) ? 2 : 4),
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: Colors.white.withAlpha(18),
@@ -6089,7 +6582,9 @@ class _PanelBodyState extends State<_PanelBody> {
     final s = svc.mySession;
     if (s == null || s.viewers < 2) return const SizedBox.shrink();
     return Container(
-      margin: const EdgeInsets.fromLTRB(14, 6, 14, 4),
+      margin: EdgeInsets.fromLTRB(_tight(context) ? 10 : 14,
+          _tight(context) ? 3 : 6, _tight(context) ? 10 : 14,
+          _tight(context) ? 2 : 4),
       padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
       decoration: BoxDecoration(
         color: Colors.white.withAlpha(18),
@@ -6142,7 +6637,9 @@ class _PanelBodyState extends State<_PanelBody> {
     if (id == null) return const SizedBox.shrink();
     final s = svc.sessions[id];
     return Container(
-      margin: const EdgeInsets.fromLTRB(14, 6, 14, 4),
+      margin: EdgeInsets.fromLTRB(_tight(context) ? 10 : 14,
+          _tight(context) ? 3 : 6, _tight(context) ? 10 : 14,
+          _tight(context) ? 2 : 4),
       padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
       decoration: BoxDecoration(
         color: Colors.white.withAlpha(18),
@@ -6230,7 +6727,11 @@ class _PanelBodyState extends State<_PanelBody> {
             _controlsCard(),
             _followCard(),
             Padding(
-              padding: const EdgeInsets.fromLTRB(14, 8, 14, 4),
+              padding: EdgeInsets.fromLTRB(
+                  _tight(context) ? 10 : 14,
+                  _tight(context) ? 2 : 8,
+                  _tight(context) ? 10 : 14,
+                  _tight(context) ? 2 : 4),
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: _GlassTabs<_Tab>(
@@ -6277,7 +6778,8 @@ class _ChatsPage extends StatelessWidget {
               'No chats yet.\nOpen Friends and tap a friend to start one.');
         }
         return ListView.builder(
-          padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
+          padding: EdgeInsets.fromLTRB(
+              8, _tight(context) ? 2 : 6, 8, _tight(context) ? 6 : 10),
           itemCount: list.length,
           itemBuilder: (_, i) => _ChatRow(preview: list[i]),
         );
@@ -6344,7 +6846,7 @@ class _ChatRowState extends State<_ChatRow>
         },
         child: Container(
           width: 68,
-          height: 54,
+          height: _tight(context) ? 42 : 54,
           decoration: BoxDecoration(
             color: color.withAlpha(210),
             borderRadius: BorderRadius.circular(14),
@@ -6370,7 +6872,7 @@ class _ChatRowState extends State<_ChatRow>
     final muted = svc.isMuted(c.user.username);
     final revealed = (-_dragX / _revealW).clamp(0.0, 1.0);
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
+      padding: EdgeInsets.symmetric(vertical: _tight(context) ? 1 : 2),
       child: Stack(
         alignment: Alignment.centerRight,
         children: [
@@ -6447,6 +6949,7 @@ class _ChatRowTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = preview;
+    final tight = _tight(context);
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => onHover(true),
@@ -6458,7 +6961,7 @@ class _ChatRowTile extends StatelessWidget {
         onTap: onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 120),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          padding: EdgeInsets.symmetric(horizontal: 10, vertical: tight ? 5 : 9),
           decoration: BoxDecoration(
             color: Colors.white.withAlpha(swiped ? 22 : (hover ? 26 : 0)),
             borderRadius: BorderRadius.circular(16),
@@ -6467,7 +6970,7 @@ class _ChatRowTile extends StatelessWidget {
             StoryAvatar(
               username: c.user.username,
               unknown: c.user.unknown,
-              size: 44,
+              size: tight ? 34 : 44,
               online: c.user.unknown ? null : c.user.online,
               onTap: c.user.unknown
                   ? null
@@ -6483,7 +6986,8 @@ class _ChatRowTile extends StatelessWidget {
                         child: Text(c.user.name,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: bodyStyle(14, weight: FontWeight.w800)),
+                            style: bodyStyle(tight ? 13 : 14,
+                                weight: FontWeight.w800)),
                       ),
                       if (!c.user.unknown) ...[
                         const SizedBox(width: 6),
@@ -6517,7 +7021,7 @@ class _ChatRowTile extends StatelessWidget {
                           child: Text(c.last?.preview ?? '',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: bodyStyle(12.5,
+                              style: bodyStyle(tight ? 11.5 : 12.5,
                                   color: c.unread > 0
                                       ? Colors.white
                                       : Colors.white54,
@@ -6611,7 +7115,8 @@ class _FriendsPageState extends State<_FriendsPage> {
   }) {
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 2),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      padding: EdgeInsets.symmetric(
+          horizontal: 10, vertical: _tight(context) ? 5 : 8),
       decoration: BoxDecoration(
         color: Colors.white.withAlpha(14),
         borderRadius: BorderRadius.circular(16),
@@ -6623,7 +7128,10 @@ class _FriendsPageState extends State<_FriendsPage> {
             cursor:
                 onTap == null ? MouseCursor.defer : SystemMouseCursors.click,
             child: StoryAvatar(
-                username: username, unknown: unknown, size: 38, online: online),
+                username: username,
+                unknown: unknown,
+                size: _tight(context) ? 32 : 38,
+                online: online),
           ),
         ),
         const SizedBox(width: 10),
@@ -6695,7 +7203,9 @@ class _FriendsPageState extends State<_FriendsPage> {
       listenable: svc,
       builder: (context, _) {
         return ListView(
-          padding: const EdgeInsets.fromLTRB(14, 6, 14, 16),
+          padding: EdgeInsets.fromLTRB(
+              _tight(context) ? 10 : 14, _tight(context) ? 2 : 6,
+              _tight(context) ? 10 : 14, 16),
           children: [
             TextField(
               controller: _q,
@@ -7446,6 +7956,7 @@ class _SocialLayerState extends State<_SocialLayer>
     svc.composerFocused.addListener(_maybeClose);
     svc.holdOpen.addListener(_maybeClose);
     svc.viewing.addListener(_rebuild);
+    svc.viewingVideo.addListener(_rebuild);
     WidgetsBinding.instance.addPostFrameCallback((_) => _syncAuth());
   }
 
@@ -7457,6 +7968,7 @@ class _SocialLayerState extends State<_SocialLayer>
     svc.composerFocused.removeListener(_maybeClose);
     svc.holdOpen.removeListener(_maybeClose);
     svc.viewing.removeListener(_rebuild);
+    svc.viewingVideo.removeListener(_rebuild);
     _closeT?.cancel();
     _hideT?.cancel();
     _panelC.dispose();
@@ -7528,11 +8040,13 @@ class _SocialLayerState extends State<_SocialLayer>
     if (svc.holdOpen.value) return; // the file picker is open
     if (svc.composerFocused.value ||
         svc.viewing.value != null ||
+        svc.viewingVideo.value != null ||
         clipViewerOpen.value) {
       return;
     }
     if (svc.mutePromptUser.value != null ||
-        svc.deletePromptUser.value != null) {
+        svc.deletePromptUser.value != null ||
+        svc.forwardMsg.value != null) {
       return;
     }
     svc.panelOpen.value = false;
@@ -7784,12 +8298,12 @@ class _SocialLayerState extends State<_SocialLayer>
 
                 // the panel
                 Positioned(
-                  top: MediaQuery.of(context).padding.top + 12,
+                  top: MediaQuery.of(context).padding.top + (_tight(context) ? 6 : 12),
                   right: math.max(
                     MediaQuery.of(context).padding.right + 8,
                     MediaQuery.of(context).size.width < 460 ? 8.0 : 12.0,
                   ),
-                  bottom: MediaQuery.of(context).padding.bottom + 12,
+                  bottom: MediaQuery.of(context).padding.bottom + (_tight(context) ? 6 : 12),
                   width: math.min(
                     SocialPanel.width,
                     MediaQuery.of(context).size.width -
@@ -7896,6 +8410,18 @@ class _SocialLayerState extends State<_SocialLayer>
                 // mute duration modal & delete confirmation modal
                 const Positioned.fill(child: _ChatActionModals()),
 
+                // forward message modal
+                const Positioned.fill(child: _ForwardMessageModal()),
+
+                // full size video viewer
+                if (svc.viewingVideo.value != null)
+                  Positioned.fill(
+                    child: _ChatVideoLightbox(
+                      url: _mediaUrl(svc.viewingVideo.value!),
+                      onClose: () => svc.viewingVideo.value = null,
+                    ),
+                  ),
+
                 // full size picture viewer
                 if (viewing != null)
                   Positioned.fill(
@@ -7941,7 +8467,7 @@ class _DateSeparator extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 12),
+      padding: EdgeInsets.symmetric(vertical: _tight(context) ? 6 : 12),
       child: Row(
         children: [
           Expanded(
@@ -9103,4 +9629,713 @@ class _UserTitleBadge extends StatelessWidget {
       },
     );
   }
+}
+
+
+class _ChatVideoPlayer extends StatelessWidget {
+  const _ChatVideoPlayer({required this.url});
+  final String url;
+
+  @override
+  Widget build(BuildContext context) {
+    final thumbUrl = '$url/thumb';
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: () => SocialService.instance.viewingVideo.value = url,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: SizedBox(
+            width: 248,
+            height: 152,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                ColoredBox(color: Colors.black.withAlpha(155)),
+                Image.network(
+                  thumbUrl,
+                  headers: Api.instance.headers,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                ),
+                Container(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Colors.black.withAlpha(45),
+                        Colors.black.withAlpha(110),
+                      ],
+                    ),
+                  ),
+                ),
+                Center(
+                  child: ClipOval(
+                    child: BackdropFilter(
+                      filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+                      child: Container(
+                        width: 50,
+                        height: 50,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: _accent.withAlpha(205),
+                          border: Border.all(
+                            color: Colors.white.withAlpha(140),
+                            width: 1.4,
+                          ),
+                        ),
+                        child: const Icon(
+                          Icons.play_arrow_rounded,
+                          size: 32,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: 8,
+                  bottom: 8,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withAlpha(165),
+                      borderRadius: BorderRadius.circular(7),
+                      border: Border.all(color: Colors.white.withAlpha(38)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.videocam_rounded,
+                            size: 13, color: Colors.white70),
+                        const SizedBox(width: 4),
+                        Text('Video',
+                            style: bodyStyle(10.5, weight: FontWeight.w700)),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ChatVideoLightbox extends StatefulWidget {
+  const _ChatVideoLightbox({required this.url, required this.onClose});
+  final String url;
+  final VoidCallback onClose;
+
+  @override
+  State<_ChatVideoLightbox> createState() => _ChatVideoLightboxState();
+}
+
+class _ChatVideoLightboxState extends State<_ChatVideoLightbox> {
+  late final Player _player = Player();
+  late final VideoController _ctrl = VideoController(_player);
+
+  @override
+  void initState() {
+    super.initState();
+    _player.open(
+      Media(
+        widget.url,
+        httpHeaders: PlatformEnv.isWeb ? null : Api.instance.headers,
+      ),
+      play: true,
+    );
+  }
+
+  @override
+  void dispose() {
+    _player.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Focus(
+      autofocus: true,
+      onKeyEvent: (_, e) {
+        if (e is KeyDownEvent && e.logicalKey == LogicalKeyboardKey.escape) {
+          widget.onClose();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: GestureDetector(
+        onTap: widget.onClose,
+        child: ColoredBox(
+          color: Colors.black.withAlpha(232),
+          child: Stack(
+            children: [
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(44),
+                  child: GestureDetector(
+                    onTap: () {},
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(18),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(
+                          maxWidth: 1100,
+                          maxHeight: 760,
+                        ),
+                        child: AspectRatio(
+                          aspectRatio: 16 / 9,
+                          child: Video(
+                            controller: _ctrl,
+                            controls: AdaptiveVideoControls,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                top: 20,
+                right: 20,
+                child: _Icon(Icons.close_rounded, widget.onClose, size: 26),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+
+class _ForwardMessageModal extends StatefulWidget {
+  const _ForwardMessageModal();
+
+  @override
+  State<_ForwardMessageModal> createState() => _ForwardMessageModalState();
+}
+
+class _ForwardMessageModalState extends State<_ForwardMessageModal> {
+  final svc = SocialService.instance;
+  final TextEditingController _search = TextEditingController();
+  final Set<String> _selected = <String>{};
+  bool _sending = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    svc.forwardMsg.addListener(_onTargetChanged);
+  }
+
+  @override
+  void dispose() {
+    svc.forwardMsg.removeListener(_onTargetChanged);
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _onTargetChanged() {
+    if (!mounted) return;
+    setState(() {
+      _search.clear();
+      _selected.clear();
+      _sending = false;
+      _error = null;
+    });
+  }
+
+  void _close() {
+    if (_sending) return;
+    svc.forwardMsg.value = null;
+  }
+
+  Future<void> _submit(ChatMsg msg) async {
+    if (_sending || _selected.isEmpty) return;
+    setState(() {
+      _sending = true;
+      _error = null;
+    });
+    final err = await svc.forwardMessage(msg, _selected.toList());
+    if (!mounted) return;
+    if (err == null) {
+      svc.forwardMsg.value = null;
+    } else {
+      setState(() {
+        _sending = false;
+        _error = err;
+      });
+    }
+  }
+
+  Widget _buildVisualPreview(ChatMsg msg) {
+    if (msg.stickerUrl.isNotEmpty) {
+      return Center(
+        child: Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: Colors.black.withAlpha(80),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: Colors.white.withAlpha(24)),
+          ),
+          child: Image.network(
+            _mediaUrl(msg.stickerUrl),
+            headers: Api.instance.headers,
+            height: 88,
+            width: 88,
+            fit: BoxFit.contain,
+          ),
+        ),
+      );
+    }
+
+    if (msg.imageUrl.isNotEmpty) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Center(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 128),
+                child: Image.network(
+                  _mediaUrl(msg.imageUrl),
+                  headers: Api.instance.headers,
+                  fit: BoxFit.contain,
+                ),
+              ),
+            ),
+          ),
+          if (msg.text.trim().isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              msg.text.trim(),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: bodyStyle(12, color: Colors.white70),
+            ),
+          ],
+        ],
+      );
+    }
+
+    if (msg.videoUrl.isNotEmpty) {
+      final thumbUrl = '${_mediaUrl(msg.videoUrl)}/thumb';
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: SizedBox(
+              height: 112,
+              width: double.infinity,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  ColoredBox(color: Colors.black.withAlpha(155)),
+                  Image.network(
+                    thumbUrl,
+                    headers: Api.instance.headers,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                  ),
+                  Center(
+                    child: Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: _accent.withAlpha(210),
+                      ),
+                      child: const Icon(Icons.play_arrow_rounded,
+                          size: 24, color: Colors.white),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (msg.text.trim().isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              msg.text.trim(),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: bodyStyle(12, color: Colors.white70),
+            ),
+          ],
+        ],
+      );
+    }
+
+    if (msg.clip != null) {
+      final c = msg.clip!;
+      final cat = '${c['category'] ?? ''}';
+      final p = '${c['path'] ?? ''}';
+      final title = '${c['title'] ?? ''}';
+      final start = (c['start'] as num?)?.round() ?? 0;
+      final thumb = Api.instance.sceneUrl(cat, p, start, width: 420);
+      final segs = p.split('/').where((e) => e.isNotEmpty).toList();
+      final tvAt = segs.indexOf('TV Shows');
+      final showName = (tvAt >= 0 && segs.length > tvAt + 1)
+          ? segs[tvAt + 1]
+          : (segs.length > 1 ? segs[segs.length - 2] : title);
+
+      return Row(
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(9),
+            child: SizedBox(
+              width: 96,
+              height: 56,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  const ColoredBox(color: Colors.black54),
+                  Image.network(
+                    thumb,
+                    headers: Api.instance.headers,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                  ),
+                  const Center(
+                    child: CircleAvatar(
+                      radius: 13,
+                      backgroundColor: Colors.black54,
+child: Icon(Icons.play_arrow_rounded,
+size: 18, color: Colors.white),
+),
+),
+],
+),
+),
+),
+const SizedBox(width: 10),
+Expanded(
+child: Column(
+crossAxisAlignment: CrossAxisAlignment.start,
+children: [
+Text(
+showName.isNotEmpty ? showName : 'Clip',
+maxLines: 1,
+overflow: TextOverflow.ellipsis,
+style: bodyStyle(12.5, weight: FontWeight.w800),
+),
+if (title.isNotEmpty && title != showName)
+Text(
+title,
+maxLines: 1,
+overflow: TextOverflow.ellipsis,
+style: bodyStyle(11, color: _accent, weight: FontWeight.w700),
+),
+if (msg.text.trim().isNotEmpty)
+Text(
+msg.text.trim(),
+maxLines: 1,
+overflow: TextOverflow.ellipsis,
+style: bodyStyle(11, color: Colors.white60),
+),
+],
+),
+),
+],
+);
+}
+final su = msg.sharedUsername;
+if (su != null) {
+return Row(
+children: [
+SocialAvatar(username: su, size: 36),
+const SizedBox(width: 10),
+Text('@$su', style: bodyStyle(13.5, weight: FontWeight.w800)),
+],
+);
+}
+final sm = msg.sharedMedia;
+if (sm != null) {
+final item =
+MediaItem.make(category: sm.category, path: sm.path, type: sm.type);
+return Row(
+children: [
+SizedBox(
+width: 34, height: 50, child: PosterArt(item: item, radius: 6)),
+const SizedBox(width: 10),
+Expanded(
+child: Column(
+crossAxisAlignment: CrossAxisAlignment.start,
+children: [
+Text(sm.title,
+maxLines: 1,
+overflow: TextOverflow.ellipsis,
+style: bodyStyle(13, weight: FontWeight.w800)),
+Text(sm.type == MediaType.tv ? 'TV Show' : 'Movie',
+style:
+bodyStyle(11, color: _accent, weight: FontWeight.w700)),
+],
+),
+),
+],
+);
+}
+final se = msg.sharedEpisode;
+if (se != null) {
+return Row(
+children: [
+ClipRRect(
+borderRadius: BorderRadius.circular(7),
+child: SizedBox(
+width: 72,
+height: 44,
+child: Image.network(
+Api.instance
+.sceneUrl(se.category, se.episodePath, 90, width: 320),
+headers: Api.instance.headers,
+fit: BoxFit.cover,
+),
+),
+),
+const SizedBox(width: 10),
+Expanded(
+child: Column(
+crossAxisAlignment: CrossAxisAlignment.start,
+children: [
+Text(se.showName,
+maxLines: 1,
+overflow: TextOverflow.ellipsis,
+style: bodyStyle(12.5, weight: FontWeight.w800)),
+Text('S${se.season} E${se.episode} • ${se.episodeName}',
+maxLines: 1,
+overflow: TextOverflow.ellipsis,
+style: bodyStyle(11, color: Colors.white70)),
+],
+),
+),
+],
+);
+}
+return Text(
+msg.text.trim(),
+maxLines: 3,
+overflow: TextOverflow.ellipsis,
+style: msg.isBigEmoji
+? const TextStyle(fontSize: 32, height: 1.1)
+: bodyStyle(12.5, color: Colors.white.withAlpha(220)),
+);
+}
+@override
+Widget build(BuildContext context) {
+return ListenableBuilder(
+listenable: Listenable.merge([svc.forwardMsg, svc]),
+builder: (context, _) {
+final msg = svc.forwardMsg.value;
+if (msg == null) return const SizedBox.shrink();
+final q = _search.text.trim().toLowerCase();
+final friends = [
+for (final f in svc.sortedFriendsByRecent())
+if (!svc.isBlockedByMe(f.username) &&
+(q.isEmpty || f.username.toLowerCase().contains(q)))
+f,
+];
+final canSend = _selected.isNotEmpty && !_sending;
+final multi = _selected.length > 1;
+return GestureDetector(
+onTap: _close,
+child: ColoredBox(
+color: Colors.black.withAlpha(175),
+child: Center(
+child: GestureDetector(
+onTap: () {},
+child: ConstrainedBox(
+constraints: const BoxConstraints(maxWidth: 360),
+child: ClipRRect(
+borderRadius: BorderRadius.circular(26),
+child: BackdropFilter(
+filter: ui.ImageFilter.blur(sigmaX: 26, sigmaY: 26),
+child: Container(
+padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+decoration: BoxDecoration(
+color: _panelBase.withAlpha(238),
+borderRadius: BorderRadius.circular(26),
+border: Border.all(
+color: _accent.withAlpha(95),
+width: 1.3,
+),
+),
+child: Column(
+mainAxisSize: MainAxisSize.min,
+crossAxisAlignment: CrossAxisAlignment.stretch,
+children: [
+Row(
+children: [
+const Icon(Icons.shortcut_rounded,
+size: 20, color: _accent),
+const SizedBox(width: 8),
+Expanded(
+child: Text('Forward to...',
+style: displayStyle(18)),
+),
+_Icon(Icons.close_rounded, _close, size: 20),
+],
+),
+const SizedBox(height: 8),
+Container(
+padding: const EdgeInsets.all(10),
+decoration: BoxDecoration(
+color: Colors.white.withAlpha(14),
+borderRadius: BorderRadius.circular(14),
+border: Border.all(
+color: Colors.white.withAlpha(28)),
+),
+child: _buildVisualPreview(msg),
+),
+const SizedBox(height: 10),
+TextField(
+controller: _search,
+onChanged: (_) => setState(() {}),
+style: bodyStyle(13),
+decoration: InputDecoration(
+isDense: true,
+filled: true,
+fillColor: Colors.black.withAlpha(75),
+hintText: 'Search friends...',
+hintStyle:
+bodyStyle(13, color: Colors.white38),
+prefixIcon:
+const Icon(Icons.search_rounded, size: 18),
+border: OutlineInputBorder(
+borderRadius: BorderRadius.circular(14),
+borderSide: BorderSide.none,
+),
+),
+),
+const SizedBox(height: 10),
+if (friends.isEmpty)
+Padding(
+padding:
+const EdgeInsets.symmetric(vertical: 18),
+child: Text(
+'No matching friends.',
+textAlign: TextAlign.center,
+style: bodyStyle(13, color: Colors.white54),
+),
+)
+else
+ConstrainedBox(
+constraints:
+const BoxConstraints(maxHeight: 220),
+child: ListView.separated(
+shrinkWrap: true,
+itemCount: friends.length,
+separatorBuilder: (_, __) =>
+const SizedBox(height: 6),
+itemBuilder: (_, i) {
+final f = friends[i];
+final checked =
+_selected.contains(f.username);
+void toggle() => setState(() {
+if (checked) {
+_selected.remove(f.username);
+} else {
+_selected.add(f.username);
+}
+});
+return MouseRegion(
+cursor: SystemMouseCursors.click,
+child: GestureDetector(
+onTap: toggle,
+child: AnimatedContainer(
+duration:
+const Duration(milliseconds: 140),
+padding: const EdgeInsets.symmetric(
+horizontal: 12, vertical: 8),
+decoration: BoxDecoration(
+color: checked
+? _accent.withAlpha(42)
+: Colors.white.withAlpha(14),
+borderRadius:
+BorderRadius.circular(14),
+border: Border.all(
+color: checked
+? _accent
+: Colors.white.withAlpha(30),
+width: checked ? 1.4 : 1,
+),
+),
+child: Row(
+children: [
+SocialAvatar(
+username: f.username,
+size: 34,
+online: f.online,
+),
+const SizedBox(width: 10),
+Expanded(
+child: Text(
+f.username,
+maxLines: 1,
+overflow:
+TextOverflow.ellipsis,
+style: bodyStyle(13.5,
+weight: FontWeight.w800),
+),
+),
+Icon(
+checked
+? Icons.check_circle_rounded
+: Icons
+.radio_button_unchecked_rounded,
+size: 20,
+color: checked
+? _accent
+: Colors.white38,
+),
+],
+),
+),
+),
+);
+},
+),
+),
+if (_error != null)
+Padding(
+padding: const EdgeInsets.only(top: 8),
+child: Text(_error!,
+style: bodyStyle(12,
+color: Colors.redAccent)),
+),
+const SizedBox(height: 12),
+Row(
+mainAxisAlignment: MainAxisAlignment.end,
+children: [
+_SBtn('Cancel', _sending ? null : _close),
+const SizedBox(width: 8),
+_SBtn(
+_sending
+? 'Forwarding...'
+: (multi
+? 'Forward (${_selected.length})'
+: 'Forward'),
+canSend ? () => _submit(msg) : null,
+filled: true,
+),
+],
+),
+],
+),
+),
+),
+),
+),
+),
+),
+),
+);
+},
+);
+}
 }

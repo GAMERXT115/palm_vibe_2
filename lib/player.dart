@@ -2078,7 +2078,11 @@ class _DropBubbleState extends State<DropBubble>
   @override
   void initState() {
     super.initState();
-    if (widget.visible) _c.forward();
+    if (widget.visible) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && widget.visible) _c.forward();
+      });
+    }
   }
 
   @override
@@ -3562,28 +3566,58 @@ class _PlayerScreenState extends State<PlayerScreen>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (tv && (parts.label.isNotEmpty || hub.season != null))
-                    Text(
-                      hub.season == null
-                          ? parts.label
-                          : parts.label.isEmpty
-                              ? 'Season ${hub.season!.number}'
-                              : 'Season ${hub.season!.number} - ${parts.label}',
-                      style: bodyStyle(13,
-                          weight: FontWeight.w800, color: AppColors.primary),
-                    ),
                   Text(
                     tv
-                        ? parts.title
+                        ? item.title
                         : (hub.title.isEmpty ? item.title : hub.title),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: GoogleFonts.capriola(
-                      fontSize: isPhone ? 15.5 : 21,
+                      fontSize: tv
+                          ? (isPhone ? 13.5 : 16.5)
+                          : (isPhone ? 15.5 : 21),
                       letterSpacing: 0.4,
                       color: Colors.white,
                     ),
                   ),
+                  if (tv) ...[
+                    const SizedBox(height: 1),
+                    Text.rich(
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      TextSpan(
+                        children: [
+                          if (parts.label.isNotEmpty || hub.season != null)
+                            TextSpan(
+                              text: hub.season == null
+                                  ? parts.label
+                                  : parts.label.isEmpty
+                                      ? 'Season ${hub.season!.number}'
+                                      : 'Season ${hub.season!.number} - ${parts.label}',
+                              style: bodyStyle(isPhone ? 11 : 12.5,
+                                  weight: FontWeight.w800,
+                                  color: AppColors.primary),
+                            ),
+                          if ((parts.label.isNotEmpty || hub.season != null) &&
+                              parts.title.isNotEmpty &&
+                              parts.title != parts.label)
+                            TextSpan(
+                              text: '  •  ',
+                              style: bodyStyle(isPhone ? 11 : 12.5,
+                                  color: Colors.white54),
+                            ),
+                          if (parts.title.isNotEmpty &&
+                              parts.title != parts.label)
+                            TextSpan(
+                              text: parts.title,
+                              style: bodyStyle(isPhone ? 11 : 12.5,
+                                  weight: FontWeight.w700,
+                                  color: Colors.white.withAlpha(220)),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ]),
           ),
           _moreFan(),

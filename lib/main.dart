@@ -29,6 +29,9 @@ import 'splash_screen.dart';
 import 'watchlist.dart';
 import 'widgets.dart';
 
+/// True while the Face ID screen is blocking the app.
+final ValueNotifier<bool> appLocked = ValueNotifier<bool>(false);
+
 class _Qbt {
   static Future<dynamic> get(
     String route, [
@@ -1331,12 +1334,14 @@ class PalmVibeApp extends StatelessWidget {
                     // hide miniplayer on switch user / sign out / reconnecting
                     child: ListenableBuilder(
                       listenable: Listenable.merge([
+                        appLocked,
                         SessionGate.switching,
                         SessionGate.signedOut,
                         SocialService.instance.reconnectingOverlay,
                       ]),
                       builder: (context, _) {
-                        if (SessionGate.switching.value ||
+                        if (appLocked.value ||
+                            SessionGate.switching.value ||
                             SessionGate.signedOut.value ||
                             SocialService.instance.reconnectingOverlay.value) {
                           return const SizedBox.shrink();
@@ -1359,7 +1364,15 @@ class PalmVibeApp extends StatelessWidget {
                       },
                     ),
                   ),
-                if (!inNotch) const Positioned.fill(child: SocialOverlay()),
+                if (!inNotch)
+                  Positioned.fill(
+                    child: ValueListenableBuilder<bool>(
+                      valueListenable: appLocked,
+                      builder: (_, locked, __) => locked
+                          ? const SizedBox.shrink()
+                          : const SocialOverlay(),
+                    ),
+                  ),
                 if (!inNotch) const AppUpdateOverlay(),
                 if (inNotch) const Positioned.fill(child: NotchScreen()),
               ],
@@ -1420,6 +1433,12 @@ class _AppFlowState extends State<_AppFlow> {
           }
         });
       }
+    }
+
+    if (_biometricPending) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        appLocked.value = true;
+      });
     }
   }
 
@@ -1568,6 +1587,34 @@ class _AppFlowState extends State<_AppFlow> {
         final switching = SessionGate.switching.value;
         final hub = PlayerHub.instance;
 
+        // Face ID must pass BEFORE anything else (even if already connected)
+        if (_biometricPending &&
+            accounts.isNotEmpty &&
+            !_addingAccount &&
+            !switching) {
+          final target = accounts.firstWhere(
+            (a) =>
+                a.username.toLowerCase() ==
+                SessionGate.activeUser.toLowerCase(),
+            orElse: () => accounts.first,
+          );
+          return BiometricLockScreen(
+            username: target.username,
+            onUnlocked: () {
+              appLocked.value = false;
+              setState(() => _biometricPending = false);
+              if (!Api.instance.connected) {
+                _selectAccount(target);
+              }
+            },
+            onUsePassword: () async {
+              appLocked.value = false;
+              setState(() => _biometricPending = false);
+              await SessionGate.signOut();
+            },
+          );
+        }
+
         if (switching && _confirmed) {
           _confirmed = false;
           _timedOut = false;
@@ -1630,30 +1677,6 @@ class _AppFlowState extends State<_AppFlow> {
           );
         }
 
-        if (!_addingAccount &&
-            !switching &&
-            accounts.isNotEmpty &&
-            _biometricPending) {
-          final target = accounts.firstWhere(
-            (a) =>
-                a.username.toLowerCase() ==
-                SessionGate.activeUser.toLowerCase(),
-            orElse: () => accounts.first,
-          );
-          return BiometricLockScreen(
-            username: target.username,
-            onUnlocked: () {
-              setState(() => _biometricPending = false);
-              if (!Api.instance.connected) {
-                _selectAccount(target);
-              }
-            },
-            onUsePassword: () async {
-              setState(() => _biometricPending = false);
-              await SessionGate.signOut();
-            },
-          );
-        }
 
         if (!_addingAccount &&
             !switching &&

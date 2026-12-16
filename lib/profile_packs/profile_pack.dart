@@ -473,8 +473,9 @@ class ProfileCustomCache extends ChangeNotifier {
     final k = username.trim().toLowerCase();
     if (k.isEmpty) return null;
     final hit = _cache[k];
-    if (hit == null || DateTime.now().difference(hit.at).inSeconds > 45)
+    if (hit == null || DateTime.now().difference(hit.at).inSeconds > 45) {
       _fetch(username.trim(), k);
+    }
     return hit == null
         ? null
         : (packId: hit.packId, ringId: hit.ringId, badge: hit.badge);
@@ -791,14 +792,20 @@ class PackUnlockStore extends ChangeNotifier {
     if (s.contains('part iii') ||
         s.contains('part 3') ||
         s.contains('godfather 3') ||
-        s.contains('1990')) return s.contains('godfather') ? 'gf3' : null;
+        s.contains('1990')) {
+      return s.contains('godfather') ? 'gf3' : null;
+    }
     if (s.contains('part ii') ||
         s.contains('part 2') ||
         s.contains('godfather 2') ||
-        s.contains('1974')) return s.contains('godfather') ? 'gf2' : null;
+        s.contains('1974')) {
+      return s.contains('godfather') ? 'gf2' : null;
+    }
     if (s.contains('the godfather') ||
         s.contains('godfather 1972') ||
-        s.contains('godfather 1')) return 'gf1';
+        s.contains('godfather 1')) {
+      return 'gf1';
+    }
     return null;
   }
 
@@ -1006,8 +1013,9 @@ class ProfilePackRegistry {
       if (r == null) continue;
       for (final tg in r.targets) {
         if (tg.isTv != isTv) continue;
-        if (tg.matches.any((m) => normTitle == m || normPath.contains(m)))
+        if (tg.matches.any((m) => normTitle == m || normPath.contains(m))) {
           return p;
+        }
       }
     }
     return null;
@@ -1090,8 +1098,9 @@ class ProfilePackRegistry {
       if (decoded['packs'] is List) {
         final parsed = <ProfilePackDef>[];
         for (final item in decoded['packs'] as List) {
-          if (item is Map)
+          if (item is Map) {
             parsed.add(_fromServerJson(Map<String, dynamic>.from(item)));
+          }
         }
         if (parsed.isNotEmpty) {
           packs = parsed;
@@ -1106,10 +1115,12 @@ class ProfilePackRegistry {
 
   static Color _hex(Object? v, [Color fallback = const Color(0xFFE040FB)]) {
     final s = '$v'.replaceAll('#', '').trim();
-    if (s.length == 6)
+    if (s.length == 6) {
       return Color(int.tryParse('FF$s', radix: 16) ?? fallback.toARGB32());
-    if (s.length == 8)
+    }
+    if (s.length == 8) {
       return Color(int.tryParse(s, radix: 16) ?? fallback.toARGB32());
+    }
     return fallback;
   }
 
