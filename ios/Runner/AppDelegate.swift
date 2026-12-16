@@ -60,7 +60,8 @@ final class PalmVibePipManager: NSObject, AVPictureInPictureControllerDelegate {
   init(channel: FlutterMethodChannel) {
     self.channel = channel
     super.init()
-    player.volume = 0
+    player.volume = 0.0001
+    player.allowsExternalPlayback = false
     NotificationCenter.default.addObserver(
       self,
       selector: #selector(onWillResignActive),
@@ -197,6 +198,7 @@ final class PalmVibePipManager: NSObject, AVPictureInPictureControllerDelegate {
     }
     if isPlaying {
       activateAudio()
+      if !pipActive { player.volume = 0.0001 }
       if player.rate != rate { player.rate = rate }
     } else if player.rate != 0 {
       player.pause()
@@ -206,7 +208,6 @@ final class PalmVibePipManager: NSObject, AVPictureInPictureControllerDelegate {
   /// iOS only starts PiP by itself for a playback session that does not mix.
   private func activateAudio() {
     let session = AVAudioSession.sharedInstance()
-    if session.category == .playback && session.categoryOptions.isEmpty { return }
     try? session.setCategory(.playback, mode: .moviePlayback, options: [])
     try? session.setActive(true)
   }
@@ -328,7 +329,7 @@ final class PalmVibePipManager: NSObject, AVPictureInPictureControllerDelegate {
     guard pipActive else { return }
     pipActive = false
     stopTicking()
-    player.volume = 0
+    player.volume = 0.0001
     let now = CMTimeGetSeconds(player.currentTime())
     if now.isFinite && player.currentItem?.status == .readyToPlay {
       positionSec = now
