@@ -2170,6 +2170,10 @@ class ProfilePanelView extends StatefulWidget {
 
 class _ProfilePanelViewState extends State<ProfilePanelView>
     with SingleTickerProviderStateMixin {
+  bool get _compact {
+    final s = MediaQuery.of(context).size;
+    return s.width < 780 || (!PlatformEnv.isDesktop && s.shortestSide < 600);
+  }
   late final AnimationController _animCtrl =
       AnimationController(vsync: this, duration: const Duration(seconds: 4))
         ..repeat();
@@ -2883,7 +2887,7 @@ class _ProfilePanelViewState extends State<ProfilePanelView>
     VoidCallback? onToggleEdit,
   }) =>
       Padding(
-        padding: const EdgeInsets.only(top: 16, bottom: 8),
+        padding: EdgeInsets.only(top: _compact ? 10 : 16, bottom: _compact ? 5 : 8),
         child: Row(children: [
           Icon(icon, size: 15, color: _accent),
           const SizedBox(width: 6),
@@ -3003,12 +3007,15 @@ class _ProfilePanelViewState extends State<ProfilePanelView>
     bool asVisitor = false,
   }) {
     final list = _dedupeByTitle(items).take(15).toList();
+    final compact = _compact;
+    final cardW = compact ? 74.0 : 94.0;
+    final cardH = compact ? 104.0 : 132.0;
     return SizedBox(
-      height: 162,
+      height: compact ? 130 : 162,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         itemCount: list.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 9),
+        separatorBuilder: (_, __) => SizedBox(width: compact ? 7 : 9),
         itemBuilder: (context, i) {
           final item = list[i];
           final title = _itemKey(item).isEmpty ? 'Untitled' : _itemKey(item);
@@ -3036,13 +3043,13 @@ class _ProfilePanelViewState extends State<ProfilePanelView>
                 duration: const Duration(milliseconds: 140),
                 opacity: dimmed ? 0.45 : 1.0,
                 child: SizedBox(
-                  width: 94,
+                  width: cardW,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       SizedBox(
-                        width: 94,
-                        height: 132,
+                        width: cardW,
+                        height: cardH,
                         child: Stack(
                           fit: StackFit.expand,
                           children: [
@@ -3144,9 +3151,10 @@ class _ProfilePanelViewState extends State<ProfilePanelView>
     final badgePool = activePack?.badges ?? _defaultBadges;
     final animBadgeSet = activePack?.animatedBadges ?? _animBadges;
 
+    final compact = _compact;
     return Container(
-      margin: const EdgeInsets.only(top: 12),
-      padding: const EdgeInsets.all(12),
+      margin: EdgeInsets.only(top: compact ? 8 : 12),
+      padding: EdgeInsets.all(compact ? 9 : 12),
       decoration: BoxDecoration(
           color: Colors.white.withAlpha(16),
           borderRadius: BorderRadius.circular(18),
@@ -3922,7 +3930,9 @@ class _ProfilePanelViewState extends State<ProfilePanelView>
           );
         },
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(14, 6, 14, 18),
+          padding: _compact
+              ? const EdgeInsets.fromLTRB(10, 4, 10, 12)
+              : const EdgeInsets.fromLTRB(14, 6, 14, 18),
           children: [
             AnimatedBuilder(
               animation: _animCtrl,
@@ -3949,8 +3959,9 @@ class _ProfilePanelViewState extends State<ProfilePanelView>
                     : _animBadges.contains(_badge);
                 final isBoyBadge =
                     _badge == 'King of Cinema' || _badge == 'Nemesis Subject';
+                final avR = _compact ? 24.0 : 32.0;
                 final rawAvatar = CircleAvatar(
-                    radius: 32,
+                    radius: avR,
                     backgroundColor: const Color(0xFF2A2140),
                     backgroundImage: ownBytes != null
                         ? MemoryImage(ownBytes)
@@ -3965,8 +3976,8 @@ class _ProfilePanelViewState extends State<ProfilePanelView>
                           child: Stack(alignment: Alignment.center, children: [
                             rawAvatar,
                             Container(
-                              width: 64,
-                              height: 64,
+                              width: avR * 2,
+                              height: avR * 2,
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
                                 color: _dropAvatar
@@ -4008,7 +4019,7 @@ class _ProfilePanelViewState extends State<ProfilePanelView>
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             if (pack != null)
-                              pack.avatarFrameBuilder(context, avatarImg, 32, t)
+                              pack.avatarFrameBuilder(context, avatarImg, avR, t)
                             else
                               Transform.rotate(
                                 angle: activeRingId == 'anim_prism'
@@ -4132,17 +4143,18 @@ class _ProfilePanelViewState extends State<ProfilePanelView>
                                 ),
                               ),
                           ]),
-                      const SizedBox(height: 12),
+                      SizedBox(height: _compact ? 8 : 12),
                       Row(children: [
                         Flexible(
                             child: Text('@${widget.username}',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: displayStyle(17.5))),
-                        const SizedBox(width: 8),
+                                style: displayStyle(_compact ? 15 : 17.5))),
+                        SizedBox(width: _compact ? 6 : 8),
                         Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 2.5),
+                          padding: EdgeInsets.symmetric(
+                              horizontal: _compact ? 7 : 8,
+                              vertical: _compact ? 2 : 2.5),
                           decoration: BoxDecoration(
                             gradient: isAnimBadge
                                 ? LinearGradient(
@@ -4190,8 +4202,7 @@ class _ProfilePanelViewState extends State<ProfilePanelView>
                                   color: Colors.white),
                               const SizedBox(width: 4)
                             ],
-                            Text(_badge,
-                                style: bodyStyle(10.5,
+                            Text(_badge, style: bodyStyle(_compact ? 9.5 : 10.5,
                                     weight: FontWeight.w800,
                                     color: isAnimBadge
                                         ? Colors.black
@@ -4288,7 +4299,9 @@ class _ProfilePanelViewState extends State<ProfilePanelView>
                                 ? Colors.white
                                 : (isAnimBg ? topCol : bg.accent)),
                         child: Container(
-                          padding: const EdgeInsets.fromLTRB(14, 14, 14, 22),
+                          padding: _compact
+                              ? const EdgeInsets.fromLTRB(10, 10, 10, 14)
+                              : const EdgeInsets.fromLTRB(14, 14, 14, 22),
                           decoration: BoxDecoration(
                             gradient: bannerBytes != null
                                 ? null
