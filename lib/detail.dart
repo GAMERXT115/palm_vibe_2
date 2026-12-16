@@ -1586,7 +1586,17 @@ class _SceneZoomPageState extends State<_SceneZoomPage> {
               children: [
                 Positioned.fromRect(
                   rect: rect,
-                  child: DecoratedBox(
+                  child: GestureDetector(
+                    onTap: () {},
+                    onHorizontalDragEnd: (details) {
+                      final v = details.primaryVelocity ?? 0;
+                      if (v < -180) {
+                        _step(1);
+                      } else if (v > 180) {
+                        _step(-1);
+                      }
+                    },
+                    child: DecoratedBox(
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(radius),
                       boxShadow: [
@@ -1642,6 +1652,7 @@ class _SceneZoomPageState extends State<_SceneZoomPage> {
                         ),
                       ),
                     ),
+                  ),
                   ),
                 ),
                 if (widget.urls.length > 1 && controlsOpacity > 0.01) ...[

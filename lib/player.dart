@@ -90,6 +90,11 @@ bool _compactUi(BuildContext context) {
   return s.width < 780 || (!PlatformEnv.isDesktop && s.shortestSide < 600);
 }
 
+/// A real phone: a touch device with a small screen. Narrow desktop windows and
+/// tablets are not included.
+bool _phoneOnly(BuildContext context) =>
+    !PlatformEnv.isDesktop && MediaQuery.of(context).size.shortestSide < 600;
+
 /// A comment pinned to a moment of a video.
 class TimeComment {
   TimeComment(
@@ -531,6 +536,8 @@ class PlayerHub extends ChangeNotifier {
           }
         }
         notifyListeners();
+      } else if (call.method == 'pipError') {
+        flash('${call.arguments}', icon: Icons.error_outline_rounded);
       } else if (call.method == 'pipTick') {
         if (iosPipActive.value && at != null) {
           position.value = at;
@@ -585,7 +592,6 @@ class PlayerHub extends ChangeNotifier {
   bool _nativeReady = false;
   bool _nextCancelled = false;
   bool _advancing = false;
-  DateTime _blockForwardSeekUntil = DateTime.fromMillisecondsSinceEpoch(0);
   double _watchedSeconds = 0;
   double _lastWatchSample = -1;
   bool _reUnlockChecked = false;
@@ -791,7 +797,6 @@ class PlayerHub extends ChangeNotifier {
     nextProgress.value = null;
     _nextCancelled = false;
     _advancing = false;
-    _blockForwardSeekUntil = DateTime.now().add(const Duration(milliseconds: 1500));
     _watchedSeconds = 0;
     _lastWatchSample = -1;
     _reUnlockChecked = false;
@@ -978,16 +983,11 @@ class PlayerHub extends ChangeNotifier {
   }
 
   void seekBy(int seconds) {
-    if (_advancing) return;
-    if (seconds > 0 && DateTime.now().isBefore(_blockForwardSeekUntil)) return;
     final target = position.value + Duration(seconds: seconds);
     final max = duration;
-    final safeMax = (max > const Duration(seconds: 2) && item?.isTv == true && next != null)
-        ? max - const Duration(seconds: 2)
-        : max;
     final clamped = target < Duration.zero
         ? Duration.zero
-        : (safeMax > Duration.zero && target > safeMax ? safeMax : target);
+        : (max > Duration.zero && target > max ? max : target);
     final cast = CastService.instance;
     if (cast.isCasting) {
       position.value = clamped;
@@ -2083,11 +2083,7 @@ class _DropBubbleState extends State<DropBubble>
   @override
   void initState() {
     super.initState();
-    if (widget.visible) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && widget.visible) _c.forward();
-      });
-    }
+    if (widget.visible) _c.forward();
   }
 
   @override
@@ -3238,7 +3234,6 @@ class _PlayerScreenState extends State<PlayerScreen>
             child: PopScope(
               canPop: false,
               child: Scaffold(
-                resizeToAvoidBottomInset: false,
                 backgroundColor: Colors.black,
                 body: Column(children: [
                   if (!_fullscreen) _titleStrip(),
@@ -3312,7 +3307,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                 _lastTapAt = now;
                 _lastTapX = dx;
                 _singleTapTimer?.cancel();
-                _singleTapTimer = Timer(const Duration(milliseconds: 280), () {
+                _singleTapTimer = Timer(const Duration(milliseconds: 150), () {
                   if (mounted) _toggleControls();
                 });
               }
@@ -3572,58 +3567,28 @@ class _PlayerScreenState extends State<PlayerScreen>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (tv && (parts.label.isNotEmpty || hub.season != null))
+                    Text(
+                      hub.season == null
+                          ? parts.label
+                          : parts.label.isEmpty
+                              ? 'Season ${hub.season!.number}'
+                              : 'Season ${hub.season!.number} - ${parts.label}',
+                      style: bodyStyle(13,
+                          weight: FontWeight.w800, color: AppColors.primary),
+                    ),
                   Text(
                     tv
-                        ? item.title
+                        ? parts.title
                         : (hub.title.isEmpty ? item.title : hub.title),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: GoogleFonts.capriola(
-                      fontSize: tv
-                          ? (isPhone ? 13.5 : 16.5)
-                          : (isPhone ? 15.5 : 21),
+                      fontSize: isPhone ? 15.5 : 21,
                       letterSpacing: 0.4,
                       color: Colors.white,
                     ),
                   ),
-                  if (tv) ...[
-                    const SizedBox(height: 1),
-                    Text.rich(
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      TextSpan(
-                        children: [
-                          if (parts.label.isNotEmpty || hub.season != null)
-                            TextSpan(
-                              text: hub.season == null
-                                  ? parts.label
-                                  : parts.label.isEmpty
-                                      ? 'Season ${hub.season!.number}'
-                                      : 'Season ${hub.season!.number} - ${parts.label}',
-                              style: bodyStyle(isPhone ? 11 : 12.5,
-                                  weight: FontWeight.w800,
-                                  color: AppColors.primary),
-                            ),
-                          if ((parts.label.isNotEmpty || hub.season != null) &&
-                              parts.title.isNotEmpty &&
-                              parts.title != parts.label)
-                            TextSpan(
-                              text: '  •  ',
-                              style: bodyStyle(isPhone ? 11 : 12.5,
-                                  color: Colors.white54),
-                            ),
-                          if (parts.title.isNotEmpty &&
-                              parts.title != parts.label)
-                            TextSpan(
-                              text: parts.title,
-                              style: bodyStyle(isPhone ? 11 : 12.5,
-                                  weight: FontWeight.w700,
-                                  color: Colors.white.withAlpha(220)),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
                 ]),
           ),
           _moreFan(),
@@ -3669,7 +3634,6 @@ class _PlayerScreenState extends State<PlayerScreen>
     final custom = hub.customSubs.length;
     return PopupMenuButton<int>(
       tooltip: 'Subtitles',
-      mouseCursor: SystemMouseCursors.click,
       color: AppColors.surfaceHigh,
       padding: EdgeInsets.zero,
       iconSize: 22,
@@ -3738,29 +3702,46 @@ class _PlayerScreenState extends State<PlayerScreen>
           ),
         );
 
-    final isPhone = !PlatformEnv.isDesktop;
-    // Three equal zones: rewind in the middle of the left third,
-    // play/pause in the exact centre, forward in the middle of the right third.
+    if (_phoneOnly(context)) {
+      // A phone: one tidy group in the middle, normal sizes, even gaps.
+      return Center(
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          btn(56, 30, Icons.replay_10_rounded, () => _skip(-10, bubble: false)),
+          const SizedBox(width: 30),
+          btn(
+              78,
+              44,
+              hub.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+              hub.togglePlay),
+          const SizedBox(width: 30),
+          btn(56, 30, Icons.forward_10_rounded, () => _skip(10, bubble: false)),
+        ]),
+      );
+    }
+
+    // Desktop and everything else: three equal zones. Rewind in the middle of
+    // the left third, play/pause in the exact centre, forward in the middle of
+    // the right third.
     return Row(children: [
       Expanded(
         child: Center(
-          child: btn(isPhone ? 42 : 78, isPhone ? 20 : 38,
-              Icons.replay_10_rounded, () => _skip(-10, bubble: false)),
+          child: btn(
+              78, 38, Icons.replay_10_rounded, () => _skip(-10, bubble: false)),
         ),
       ),
       Expanded(
         child: Center(
           child: btn(
-              isPhone ? 60 : 118,
-              isPhone ? 34 : 66,
+              118,
+              66,
               hub.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
               hub.togglePlay),
         ),
       ),
       Expanded(
         child: Center(
-          child: btn(isPhone ? 42 : 78, isPhone ? 20 : 38,
-              Icons.forward_10_rounded, () => _skip(10, bubble: false)),
+          child: btn(
+              78, 38, Icons.forward_10_rounded, () => _skip(10, bubble: false)),
         ),
       ),
     ]);
@@ -4508,6 +4489,14 @@ class _EpisodeDrawerState extends State<_EpisodeDrawer> {
   static const double _gap = 14;
   late Season _view = widget.hub.season ?? widget.hub.seasons.first;
   late final ScrollController _scroll;
+  bool _phoneJumped = false;
+
+  /// Card width on a phone: as big as the drawer allows (the picture plus two
+  /// text lines), so the cards fill the drawer instead of floating in it.
+  static double _phoneCardW(double listH) {
+    final thumbH = listH - 10 - 40;
+    return (thumbH * 16 / 9).clamp(140.0, 240.0).toDouble();
+  }
 
   @override
   void initState() {
@@ -4594,19 +4583,41 @@ class _EpisodeDrawerState extends State<_EpisodeDrawer> {
                       ]),
                     ),
                     Expanded(
-                      child: ListenableBuilder(
-                        listenable: hub,
-                        builder: (context, _) => ListView.separated(
-                          controller: _scroll,
-                          scrollDirection: Axis.horizontal,
-                          padding: EdgeInsets.fromLTRB(
-                              hPad, isPhone ? 4 : 6, hPad, isPhone ? 6 : 8),
-                          itemCount: _view.episodes.length,
-                          separatorBuilder: (_, __) =>
-                              SizedBox(width: isPhone ? 10 : _gap),
-                          itemBuilder: (_, i) => _card_(_view.episodes[i]),
-                        ),
-                      ),
+                      child: LayoutBuilder(builder: (context, box) {
+                        final phoneW = _phoneOnly(context)
+                            ? _phoneCardW(box.maxHeight)
+                            : null;
+                        if (phoneW != null && !_phoneJumped) {
+                          _phoneJumped = true;
+                          final at = hub.episode == null
+                              ? 0
+                              : math.max(
+                                  0, _view.episodes.indexOf(hub.episode!));
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (_scroll.hasClients) {
+                              _scroll.jumpTo((at * (phoneW + 12))
+                                  .clamp(0.0, _scroll.position.maxScrollExtent)
+                                  .toDouble());
+                            }
+                          });
+                        }
+                        return ListenableBuilder(
+                          listenable: hub,
+                          builder: (context, _) => ListView.separated(
+                            controller: _scroll,
+                            scrollDirection: Axis.horizontal,
+                            padding: EdgeInsets.fromLTRB(
+                                hPad, isPhone ? 4 : 6, hPad, isPhone ? 6 : 8),
+                            itemCount: _view.episodes.length,
+                            separatorBuilder: (_, __) => SizedBox(
+                                width: phoneW != null
+                                    ? 12
+                                    : (isPhone ? 10 : _gap)),
+                            itemBuilder: (_, i) =>
+                                _card_(_view.episodes[i], phoneW),
+                          ),
+                        );
+                      }),
                     ),
                   ])),
         ),
@@ -4614,11 +4625,12 @@ class _EpisodeDrawerState extends State<_EpisodeDrawer> {
     );
   }
 
-  Widget _card_(Episode e) {
+  Widget _card_(Episode e, double? phoneW) {
     final hub = widget.hub;
     final item = widget.item;
     final isPhone = _compactUi(context);
-    final cardW = isPhone ? 136.0 : _card;
+    final big = phoneW != null; // a real phone: larger, roomier card
+    final cardW = phoneW ?? (isPhone ? 136.0 : _card);
     e.loadRuntime(item);
     final current = e == hub.episode;
     final parts = splitEpisode(e.name);
@@ -4668,7 +4680,7 @@ class _EpisodeDrawerState extends State<_EpisodeDrawer> {
                             borderRadius:
                                 BorderRadius.circular(isPhone ? 6 : 8)),
                         child: Text('PLAYING',
-                            style: bodyStyle(isPhone ? 8.5 : 11,
+                            style: bodyStyle(big ? 9.5 : (isPhone ? 8.5 : 11),
                                 weight: FontWeight.w900)),
                       ),
                     ),
@@ -4688,7 +4700,8 @@ class _EpisodeDrawerState extends State<_EpisodeDrawer> {
                                   borderRadius:
                                       BorderRadius.circular(isPhone ? 6 : 8)),
                               child: Text(formatRuntime(s),
-                                  style: bodyStyle(isPhone ? 9.5 : 12.5,
+                                  style: bodyStyle(
+                                      big ? 10.5 : (isPhone ? 9.5 : 12.5),
                                       weight: FontWeight.w800)),
                             ),
                     ),
@@ -4696,18 +4709,18 @@ class _EpisodeDrawerState extends State<_EpisodeDrawer> {
                 ]),
               ),
             ),
-            SizedBox(height: isPhone ? 4 : 10),
+            SizedBox(height: big ? 6 : (isPhone ? 4 : 10)),
             if (parts.label.isNotEmpty)
               Text(parts.label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: bodyStyle(isPhone ? 9.5 : 12.5,
+                  style: bodyStyle(big ? 11 : (isPhone ? 9.5 : 12.5),
                       weight: FontWeight.w800, color: AppColors.primary)),
             const SizedBox(height: 1),
             Text(parts.title,
                 maxLines: isPhone ? 1 : 2,
                 overflow: TextOverflow.ellipsis,
-                style: bodyStyle(isPhone ? 11 : 15,
+                style: bodyStyle(big ? 13.5 : (isPhone ? 11 : 15),
                     weight: FontWeight.w700, height: 1.15)),
           ]),
         ),
@@ -4816,7 +4829,6 @@ class _SeekBarState extends State<SeekBar> {
   int? _pointerId;
   Offset? _pointerDownPos;
   bool _pointerMoved = false;
-  bool _pendingThumbTap = false;
   bool _overCancel = false;
   bool _hover = false;
   bool _enlarged = false;
@@ -5186,13 +5198,9 @@ class _SeekBarState extends State<SeekBar> {
                                 final local = box.globalToLocal(e.position);
                                 if (box.size.contains(local)) return;
                               }
-                              if (!PlatformEnv.isDesktop) {
-                                _closeCard();
-                              } else {
-                                _cFocus.unfocus();
-                                widget.onCommentBlur?.call();
-                                _scheduleCloseCard();
-                              }
+                              _cFocus.unfocus();
+                              widget.onCommentBlur?.call();
+                              _scheduleCloseCard();
                             },
                             decoration: InputDecoration(
                               isDense: true,
@@ -5282,7 +5290,7 @@ class _SeekBarState extends State<SeekBar> {
     // the card's bottom edge sits above the thumb and comment pins (and above keyboard)
     final baseBottom = screen.height - (origin.dy + 24 + _trackArea / 2 - 42);
     final bottom = math.max(baseBottom, kbInset + 10);
-    final card = Positioned(
+    return Positioned(
       left: left,
       bottom: bottom,
       width: cardW,
@@ -5296,32 +5304,6 @@ class _SeekBarState extends State<SeekBar> {
           _scheduleCloseCard();
         },
         child: Material(type: MaterialType.transparency, child: _cardBody()),
-      ),
-    );
-
-    if (PlatformEnv.isDesktop) return card;
-
-    return Positioned.fill(
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: Listener(
-              behavior: HitTestBehavior.translucent,
-              onPointerDown: (e) {
-                final cardBox =
-                    _cardKey.currentContext?.findRenderObject() as RenderBox?;
-                if (cardBox != null && cardBox.hasSize) {
-                  final local = cardBox.globalToLocal(e.position);
-                  if (cardBox.size.contains(local)) return;
-                }
-                final trackLocal = box.globalToLocal(e.position);
-                if (box.size.contains(trackLocal)) return;
-                _closeCard();
-              },
-            ),
-          ),
-          card,
-        ],
       ),
     );
   }
@@ -5941,13 +5923,6 @@ class _SeekBarState extends State<SeekBar> {
               }
               return;
             }
-            if (!PlatformEnv.isDesktop &&
-                _commentsOn &&
-                (trackLocal.dx - x).abs() <= thumbR + 14) {
-              _pendingThumbTap = true;
-              return;
-            }
-            _pendingThumbTap = false;
             _start(trackLocal, w, maxMs);
           },
           onPointerMove: (e) {
@@ -5955,31 +5930,15 @@ class _SeekBarState extends State<SeekBar> {
             if (_pointerDownPos != null &&
                 (e.localPosition - _pointerDownPos!).distance > 5) {
               _pointerMoved = true;
-              if (_pendingThumbTap) {
-                _pendingThumbTap = false;
-                _start(_pointerDownPos! - const Offset(0, 24), w, maxMs);
-              }
             }
-            if (!_pendingThumbTap) {
-              _update(e.localPosition - const Offset(0, 24), w, maxMs);
-            }
+            _update(e.localPosition - const Offset(0, 24), w, maxMs);
           },
           onPointerUp: (e) {
             if (e.pointer != _pointerId) return;
             final down = _pointerDownPos;
             final moved = _pointerMoved;
-            final wasThumbTap = _pendingThumbTap;
             _pointerId = null;
             _pointerDownPos = null;
-            _pendingThumbTap = false;
-            if (wasThumbTap && !moved) {
-              if (_cOpen) {
-                _closeCard();
-              } else {
-                _openCard(frac);
-              }
-              return;
-            }
             _end();
             if (!moved &&
                 down != null &&
@@ -5999,7 +5958,6 @@ class _SeekBarState extends State<SeekBar> {
             if (e.pointer != _pointerId) return;
             _pointerId = null;
             _pointerDownPos = null;
-            _pendingThumbTap = false;
             _end();
           },
           child: SizedBox(
