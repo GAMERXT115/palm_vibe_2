@@ -150,14 +150,22 @@ final class PalmVibePipManager: NSObject, AVPictureInPictureControllerDelegate {
     currentUrl = urlString
     seeking = false
 
-    let asset = AVURLAsset(url: target, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+    var loadTarget = target
+    if positionSec > 4, var comps = URLComponents(url: target, resolvingAgainstBaseURL: false) {
+      var q = comps.queryItems ?? []
+      q.removeAll { $0.name == "start" }
+      q.append(URLQueryItem(name: "start", value: String(Int(positionSec))))
+      comps.queryItems = q
+      if let withStart = comps.url { loadTarget = withStart }
+    }
+    let asset = AVURLAsset(url: loadTarget, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
     let item = AVPlayerItem(asset: asset)
     statusObservation = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
       DispatchQueue.main.async {
         guard let self = self, observed === self.player.currentItem else { return }
         if observed.status == .readyToPlay {
           self.applySubtitle()
-          self.follow(tolerance: 0.5)
+          self.seekExact(to: self.positionSec, autoPlay: self.pipActive)
         } else if observed.status == .failed {
           if urlString.contains("/api/hls/index.m3u8") {
             // retry without the subtitle playlist
@@ -181,15 +189,33 @@ final class PalmVibePipManager: NSObject, AVPictureInPictureControllerDelegate {
     currentUrl = ""
   }
 
+  private func seekExact(to targetSec: Double, autoPlay: Bool) {
+    guard player.currentItem?.status == .readyToPlay else { return }
+    let clamped = max(0, targetSec)
+    seeking = true
+    player.seek(
+      to: CMTime(seconds: clamped, preferredTimescale: 600),
+      toleranceBefore: .zero,
+      toleranceAfter: .zero
+    ) { [weak self] _ in
+      guard let self = self else { return }
+      self.seeking = false
+      if autoPlay && self.isPlaying {
+        self.activateAudio()
+        self.player.rate = self.rate
+      }
+    }
+  }
+
   /// Move to Flutter's position and match its play/pause state.
   private func follow(tolerance: Double) {
     guard player.currentItem?.status == .readyToPlay else { return }
     let now = CMTimeGetSeconds(player.currentTime())
     if !seeking && (!now.isFinite || abs(now - positionSec) > tolerance) {
       seeking = true
-      let slack = CMTime(seconds: 0.5, preferredTimescale: 600)
+      let slack = pipActive ? CMTime.zero : CMTime(seconds: 0.35, preferredTimescale: 600)
       player.seek(
-        to: CMTime(seconds: positionSec, preferredTimescale: 600),
+        to: CMTime(seconds: max(0, positionSec), preferredTimescale: 600),
         toleranceBefore: slack,
         toleranceAfter: slack
       ) { [weak self] _ in
@@ -267,7 +293,7 @@ final class PalmVibePipManager: NSObject, AVPictureInPictureControllerDelegate {
   @objc private func onWillResignActive() {
     guard hasMedia && isPlaying else { return }
     activateAudio()
-    if player.rate == 0 { player.rate = rate }
+    seekExact(to: positionSec, autoPlay: true)
   }
 
   @objc private func onDidEnterBackground() {
@@ -348,8 +374,8 @@ final class PalmVibePipManager: NSObject, AVPictureInPictureControllerDelegate {
     pipActive = true
     restoring = false
     lastProblem = nil
-    follow(tolerance: 1.0)
     player.volume = volume
+    seekExact(to: positionSec, autoPlay: true)
     startTicking()
     channel.invokeMethod("pipState", arguments: ["active": true])
   }

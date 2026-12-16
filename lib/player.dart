@@ -550,11 +550,13 @@ class PlayerHub extends ChangeNotifier {
     if (localFile != null) return localFile!;
     final it = item;
     if (it == null || currentPath.isEmpty) return '';
-    // Always use HLS with query-token auth so AVPlayer never relies on custom HTTP headers
+    // Always use HLS with query-token auth and seed start segment so AVPlayer starts at the right spot
+    final startSec = (position.value.inMilliseconds / 1000.0).floor();
     return Api.instance.uri('/api/hls/index.m3u8', {
       'category': it.category,
       'path': currentPath,
       'auth': Api.instance.authToken,
+      if (startSec > 0) 'start': '$startSec',
     }).toString();
   }
 
@@ -573,7 +575,7 @@ class PlayerHub extends ChangeNotifier {
       'position': position.value.inMilliseconds / 1000.0,
       'rate': PlayerPrefs.instance.speed,
       'volume': PlayerPrefs.instance.volume,
-      'url': hasMedia ? _pipUrl(subLabel) : '',
+      'url': hasMedia ? _pipUrl(subLabel).replaceFirst(RegExp(r'&start=\d+'), '') : '',
       'subtitleLabel': subLabel,
       'headers': Api.instance.headers,
     }).catchError((_) {}));
@@ -670,7 +672,8 @@ class PlayerHub extends ChangeNotifier {
       position.value = v;
       _tick(v);
       if (PlatformEnv.isIOS &&
-          DateTime.now().difference(_lastPipSync).inMilliseconds >= 1000) {
+          !iosPipActive.value &&
+          DateTime.now().difference(_lastPipSync).inMilliseconds >= 350) {
         syncIosPip();
       }
     });
@@ -995,6 +998,8 @@ class PlayerHub extends ChangeNotifier {
     } else {
       player.seek(clamped);
     }
+    position.value = clamped;
+    syncIosPip();
     final sameWay =
         (_noteTimer?.isActive ?? false) && _noteAccum.sign == seconds.sign;
     _noteAccum = sameWay ? _noteAccum + seconds : seconds;
@@ -3827,7 +3832,9 @@ class _PlayerScreenState extends State<PlayerScreen>
                     unawaited(
                         cast.sendControl('SEEK', d.inMilliseconds / 1000.0));
                   } else {
+                    hub.position.value = d;
                     hub.player.seek(d);
+                    hub.syncIosPip();
                   }
                   _poke();
                 },
