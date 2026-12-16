@@ -531,8 +531,6 @@ class PlayerHub extends ChangeNotifier {
           }
         }
         notifyListeners();
-      } else if (call.method == 'pipError') {
-        flash('${call.arguments}', icon: Icons.error_outline_rounded);
       } else if (call.method == 'pipTick') {
         if (iosPipActive.value && at != null) {
           position.value = at;
@@ -587,6 +585,7 @@ class PlayerHub extends ChangeNotifier {
   bool _nativeReady = false;
   bool _nextCancelled = false;
   bool _advancing = false;
+  DateTime _blockForwardSeekUntil = DateTime.fromMillisecondsSinceEpoch(0);
   double _watchedSeconds = 0;
   double _lastWatchSample = -1;
   bool _reUnlockChecked = false;
@@ -792,6 +791,7 @@ class PlayerHub extends ChangeNotifier {
     nextProgress.value = null;
     _nextCancelled = false;
     _advancing = false;
+    _blockForwardSeekUntil = DateTime.now().add(const Duration(milliseconds: 1500));
     _watchedSeconds = 0;
     _lastWatchSample = -1;
     _reUnlockChecked = false;
@@ -978,11 +978,16 @@ class PlayerHub extends ChangeNotifier {
   }
 
   void seekBy(int seconds) {
+    if (_advancing) return;
+    if (seconds > 0 && DateTime.now().isBefore(_blockForwardSeekUntil)) return;
     final target = position.value + Duration(seconds: seconds);
     final max = duration;
+    final safeMax = (max > const Duration(seconds: 2) && item?.isTv == true && next != null)
+        ? max - const Duration(seconds: 2)
+        : max;
     final clamped = target < Duration.zero
         ? Duration.zero
-        : (max > Duration.zero && target > max ? max : target);
+        : (safeMax > Duration.zero && target > safeMax ? safeMax : target);
     final cast = CastService.instance;
     if (cast.isCasting) {
       position.value = clamped;
@@ -3233,6 +3238,7 @@ class _PlayerScreenState extends State<PlayerScreen>
             child: PopScope(
               canPop: false,
               child: Scaffold(
+                resizeToAvoidBottomInset: false,
                 backgroundColor: Colors.black,
                 body: Column(children: [
                   if (!_fullscreen) _titleStrip(),
@@ -3306,7 +3312,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                 _lastTapAt = now;
                 _lastTapX = dx;
                 _singleTapTimer?.cancel();
-                _singleTapTimer = Timer(const Duration(milliseconds: 150), () {
+                _singleTapTimer = Timer(const Duration(milliseconds: 280), () {
                   if (mounted) _toggleControls();
                 });
               }
@@ -3663,6 +3669,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     final custom = hub.customSubs.length;
     return PopupMenuButton<int>(
       tooltip: 'Subtitles',
+      mouseCursor: SystemMouseCursors.click,
       color: AppColors.surfaceHigh,
       padding: EdgeInsets.zero,
       iconSize: 22,
@@ -4809,6 +4816,7 @@ class _SeekBarState extends State<SeekBar> {
   int? _pointerId;
   Offset? _pointerDownPos;
   bool _pointerMoved = false;
+  bool _pendingThumbTap = false;
   bool _overCancel = false;
   bool _hover = false;
   bool _enlarged = false;
@@ -5178,9 +5186,13 @@ class _SeekBarState extends State<SeekBar> {
                                 final local = box.globalToLocal(e.position);
                                 if (box.size.contains(local)) return;
                               }
-                              _cFocus.unfocus();
-                              widget.onCommentBlur?.call();
-                              _scheduleCloseCard();
+                              if (!PlatformEnv.isDesktop) {
+                                _closeCard();
+                              } else {
+                                _cFocus.unfocus();
+                                widget.onCommentBlur?.call();
+                                _scheduleCloseCard();
+                              }
                             },
                             decoration: InputDecoration(
                               isDense: true,
@@ -5270,7 +5282,7 @@ class _SeekBarState extends State<SeekBar> {
     // the card's bottom edge sits above the thumb and comment pins (and above keyboard)
     final baseBottom = screen.height - (origin.dy + 24 + _trackArea / 2 - 42);
     final bottom = math.max(baseBottom, kbInset + 10);
-    return Positioned(
+    final card = Positioned(
       left: left,
       bottom: bottom,
       width: cardW,
@@ -5284,6 +5296,32 @@ class _SeekBarState extends State<SeekBar> {
           _scheduleCloseCard();
         },
         child: Material(type: MaterialType.transparency, child: _cardBody()),
+      ),
+    );
+
+    if (PlatformEnv.isDesktop) return card;
+
+    return Positioned.fill(
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: Listener(
+              behavior: HitTestBehavior.translucent,
+              onPointerDown: (e) {
+                final cardBox =
+                    _cardKey.currentContext?.findRenderObject() as RenderBox?;
+                if (cardBox != null && cardBox.hasSize) {
+                  final local = cardBox.globalToLocal(e.position);
+                  if (cardBox.size.contains(local)) return;
+                }
+                final trackLocal = box.globalToLocal(e.position);
+                if (box.size.contains(trackLocal)) return;
+                _closeCard();
+              },
+            ),
+          ),
+          card,
+        ],
       ),
     );
   }
@@ -5903,6 +5941,13 @@ class _SeekBarState extends State<SeekBar> {
               }
               return;
             }
+            if (!PlatformEnv.isDesktop &&
+                _commentsOn &&
+                (trackLocal.dx - x).abs() <= thumbR + 14) {
+              _pendingThumbTap = true;
+              return;
+            }
+            _pendingThumbTap = false;
             _start(trackLocal, w, maxMs);
           },
           onPointerMove: (e) {
@@ -5910,15 +5955,31 @@ class _SeekBarState extends State<SeekBar> {
             if (_pointerDownPos != null &&
                 (e.localPosition - _pointerDownPos!).distance > 5) {
               _pointerMoved = true;
+              if (_pendingThumbTap) {
+                _pendingThumbTap = false;
+                _start(_pointerDownPos! - const Offset(0, 24), w, maxMs);
+              }
             }
-            _update(e.localPosition - const Offset(0, 24), w, maxMs);
+            if (!_pendingThumbTap) {
+              _update(e.localPosition - const Offset(0, 24), w, maxMs);
+            }
           },
           onPointerUp: (e) {
             if (e.pointer != _pointerId) return;
             final down = _pointerDownPos;
             final moved = _pointerMoved;
+            final wasThumbTap = _pendingThumbTap;
             _pointerId = null;
             _pointerDownPos = null;
+            _pendingThumbTap = false;
+            if (wasThumbTap && !moved) {
+              if (_cOpen) {
+                _closeCard();
+              } else {
+                _openCard(frac);
+              }
+              return;
+            }
             _end();
             if (!moved &&
                 down != null &&
@@ -5938,6 +5999,7 @@ class _SeekBarState extends State<SeekBar> {
             if (e.pointer != _pointerId) return;
             _pointerId = null;
             _pointerDownPos = null;
+            _pendingThumbTap = false;
             _end();
           },
           child: SizedBox(

@@ -63,6 +63,11 @@ bool _tight(BuildContext context) {
   return !PlatformEnv.isDesktop && s.width > s.height && s.shortestSide < 600;
 }
 
+bool _compactChat(BuildContext context) {
+  final s = MediaQuery.of(context).size;
+  return s.width < 780 || (!PlatformEnv.isDesktop && s.shortestSide < 600);
+}
+
 /// Backdrop blur of the right panel only (0 = none, ~40 = very frosted).
 /// Change this number to adjust it. Nothing else in the app uses it.
 const double _panelBlur = 26;
@@ -2997,7 +3002,7 @@ class InviteEmbed extends StatelessWidget {
       header: fromMe ? 'You invited them to watch' : "You're invited to watch",
       canJoin: true,
       mine: fromMe,
-      width: 292,
+      width: _compactChat(context) ? 240 : 292,
       compact: true,
     );
   }
@@ -4685,10 +4690,12 @@ class _ChatPageState extends State<_ChatPage> {
     required bool loading,
   }) {
     final enabled = bytes != null && !loading;
+    final compact = _compactChat(context);
+    final tight = _tight(context);
     return Expanded(
       child: Container(
-        height: 118,
-        padding: const EdgeInsets.all(7),
+        height: tight ? 78 : (compact ? 94 : 118),
+        padding: EdgeInsets.all(compact ? 5 : 7),
         decoration: BoxDecoration(
           color: Colors.black.withAlpha(85),
           borderRadius: BorderRadius.circular(14),
@@ -4764,17 +4771,23 @@ class _ChatPageState extends State<_ChatPage> {
                 child: Container(
                   width: double.infinity,
                   alignment: Alignment.center,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  padding: EdgeInsets.symmetric(
+                      horizontal: _compactChat(context) ? 6 : 10,
+                      vertical: _compactChat(context) ? 3 : 4),
                   decoration: BoxDecoration(
                     color: enabled
                         ? _accent.withAlpha(220)
                         : Colors.white.withAlpha(20),
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: Text(
-                    loading ? loadingLabel : label,
-                    style: bodyStyle(10.5, weight: FontWeight.w800),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      loading ? loadingLabel : label,
+                      maxLines: 1,
+                      style: bodyStyle(_compactChat(context) ? 9.5 : 10.5,
+                          weight: FontWeight.w800),
+                    ),
                   ),
                 ),
               ),
@@ -5064,9 +5077,16 @@ class _ChatPageState extends State<_ChatPage> {
         );
       },
       child: Container(
-        margin: const EdgeInsets.only(top: 10),
-        padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
-        constraints: BoxConstraints(maxHeight: _tight(context) ? 150 : 310),
+        margin: EdgeInsets.only(top: _compactChat(context) ? 6 : 10),
+        padding: EdgeInsets.fromLTRB(
+            _compactChat(context) ? 8 : 10,
+            _compactChat(context) ? 8 : 10,
+            _compactChat(context) ? 8 : 10,
+            _compactChat(context) ? 6 : 8),
+        constraints: BoxConstraints(
+            maxHeight: _tight(context)
+                ? 150
+                : (_compactChat(context) ? 215 : 310)),
         decoration: BoxDecoration(
           color: Colors.white.withAlpha(14),
           borderRadius: BorderRadius.circular(18),
@@ -5098,7 +5118,7 @@ class _ChatPageState extends State<_ChatPage> {
                         weight: FontWeight.w700, color: Colors.white70),
                   ),
                 ),
-                if (!hasPreview && _qrMode != 'importing' && _qrMode != 'done')
+                if (!hasPreview && !_compactChat(context) && _qrMode != 'importing' && _qrMode != 'done')
                   MouseRegion(
                     cursor: SystemMouseCursors.click,
                     child: GestureDetector(
@@ -5148,7 +5168,7 @@ class _ChatPageState extends State<_ChatPage> {
               ],
             ),
             if (hasPreview) ...[
-              const SizedBox(height: 8),
+              SizedBox(height: _compactChat(context) ? 6 : 8),
               Row(
                 children: [
                   _previewChoiceCard(
@@ -5160,14 +5180,15 @@ class _ChatPageState extends State<_ChatPage> {
                   const SizedBox(width: 8),
                   _previewChoiceCard(
                     label: 'No Background',
-                    loadingLabel: 'Removing background...',
+                    loadingLabel: 'Removing BG...',
                     bytes: _previewCutout,
                     loading: _makingSticker,
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
+              if (!_compactChat(context)) const SizedBox(height: 8),
             ],
+            if (!(hasPreview && _compactChat(context))) ...[
             const SizedBox(height: 4),
             Flexible(
               child: AnimatedSwitcher(
@@ -5211,10 +5232,13 @@ class _ChatPageState extends State<_ChatPage> {
                                   shrinkWrap: true,
                                   physics: const NeverScrollableScrollPhysics(),
                                   gridDelegate:
-                                      const SliverGridDelegateWithFixedCrossAxisCount(
-                                    crossAxisCount: 4,
-                                    mainAxisSpacing: 8,
-                                    crossAxisSpacing: 8,
+                                      SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount:
+                                        _compactChat(context) ? 5 : 4,
+                                    mainAxisSpacing:
+                                        _compactChat(context) ? 6 : 8,
+                                    crossAxisSpacing:
+                                        _compactChat(context) ? 6 : 8,
                                   ),
                                   itemCount: recent.length + 2,
                                   itemBuilder: (_, i) {
@@ -5359,11 +5383,14 @@ allowDelete: false);
                                     physics:
                                         const NeverScrollableScrollPhysics(),
                                     gridDelegate:
-                                        const SliverGridDelegateWithFixedCrossAxisCount(
-                                      crossAxisCount: 4,
-                                      mainAxisSpacing: 8,
-                                      crossAxisSpacing: 8,
-                                    ),
+                                        SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount:
+                                        _compactChat(context) ? 5 : 4,
+                                    mainAxisSpacing:
+                                        _compactChat(context) ? 6 : 8,
+                                    crossAxisSpacing:
+                                        _compactChat(context) ? 6 : 8,
+                                  ),
                                     itemCount: svc.stickers.length,
                                     itemBuilder: (_, i) => _stickerTile(
                                         svc.stickers[i],
@@ -5376,6 +5403,7 @@ allowDelete: false);
                       ),
               ),
             ),
+            ],
           ],
         ),
       ),
@@ -6165,8 +6193,11 @@ class _BubbleState extends State<_Bubble> {
                               clipBehavior: Clip.none,
                               children: [
                                 ConstrainedBox(
-                                  constraints: const BoxConstraints(
-                                      maxWidth: 164, maxHeight: 164),
+                                  constraints: BoxConstraints(
+                                      maxWidth:
+                                          _compactChat(context) ? 112 : 164,
+                                      maxHeight:
+                                          _compactChat(context) ? 112 : 164),
                                   child: Image.network(
                                     _mediaUrl(msg.stickerUrl),
                                     headers: Api.instance.headers,
@@ -6336,8 +6367,11 @@ class _BubbleState extends State<_Bubble> {
                               child: ClipRRect(
                                 borderRadius: BorderRadius.circular(10),
                                 child: ConstrainedBox(
-                                  constraints: const BoxConstraints(
-                                      maxWidth: 250, maxHeight: 240),
+                                  constraints: BoxConstraints(
+                                      maxWidth:
+                                          _compactChat(context) ? 190 : 250,
+                                      maxHeight:
+                                          _compactChat(context) ? 185 : 240),
                                   child: Image.network(
                                     _mediaUrl(msg.imageUrl),
                                     headers: Api.instance.headers,
@@ -9028,9 +9062,10 @@ class _UserShareCardState extends State<_UserShareCard> {
         ? 'Unknown User'
         : (_resolvedName.isNotEmpty ? _resolvedName : widget.username);
 
+    final compact = _compactChat(context);
     return Container(
-      width: 268,
-      padding: const EdgeInsets.all(12),
+      width: compact ? 225 : 268,
+      padding: EdgeInsets.all(compact ? 9 : 12),
       decoration: BoxDecoration(
         color: Colors.black.withAlpha(95),
         borderRadius: BorderRadius.circular(16),
@@ -9121,9 +9156,10 @@ class _MediaShareCardState extends State<_MediaShareCard> {
       listenable: _item,
       builder: (context, _) {
         final title = _item.title.isNotEmpty ? _item.title : widget.title;
+        final compact = _compactChat(context);
         return Container(
-          width: 288,
-          padding: const EdgeInsets.all(12),
+          width: compact ? 236 : 288,
+          padding: EdgeInsets.all(compact ? 9 : 12),
           decoration: BoxDecoration(
             color: Colors.black.withAlpha(95),
             borderRadius: BorderRadius.circular(16),
@@ -9231,9 +9267,10 @@ class _EpisodeShareCard extends StatelessWidget {
     final showItem =
         MediaItem.make(category: category, path: showPath, type: MediaType.tv);
 
+    final compact = _compactChat(context);
     return Container(
-      width: 288,
-      padding: const EdgeInsets.all(12),
+      width: compact ? 236 : 288,
+      padding: EdgeInsets.all(compact ? 9 : 12),
       decoration: BoxDecoration(
         color: Colors.black.withAlpha(95),
         borderRadius: BorderRadius.circular(16),
@@ -9646,8 +9683,8 @@ class _ChatVideoPlayer extends StatelessWidget {
         child: ClipRRect(
           borderRadius: BorderRadius.circular(10),
           child: SizedBox(
-            width: 248,
-            height: 152,
+            width: _compactChat(context) ? 196 : 248,
+            height: _compactChat(context) ? 122 : 152,
             child: Stack(
               fit: StackFit.expand,
               children: [

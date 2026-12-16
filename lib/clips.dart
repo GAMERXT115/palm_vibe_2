@@ -1134,6 +1134,7 @@ class _ClipEditorState extends State<ClipEditor> {
   final Player _p = Player();
   late final VideoController _vc = VideoController(_p);
   final _caption = TextEditingController();
+  final _captionFocus = FocusNode();
   final List<ClipOverlay> _overlays = [];
   ClipOverlay? _sel;
 
@@ -1221,6 +1222,9 @@ class _ClipEditorState extends State<ClipEditor> {
   void initState() {
     super.initState();
     HardwareKeyboard.instance.addHandler(_onEditorKey);
+    _captionFocus.addListener(() {
+      if (mounted) setState(() {});
+    });
     _winEnd = math.min(widget.duration,
         math.max(widget.position, math.min(kClipMin, widget.duration)));
     _winStart = math.max(0, _winEnd - kClipMax);
@@ -1252,6 +1256,7 @@ class _ClipEditorState extends State<ClipEditor> {
     HardwareKeyboard.instance.removeHandler(_onEditorKey);
     _posSub?.cancel();
     _playSub?.cancel();
+    _captionFocus.dispose();
     _caption.dispose();
     _p.dispose();
     super.dispose();
@@ -1709,9 +1714,10 @@ class _ClipEditorState extends State<ClipEditor> {
     return Material(
       color: Colors.transparent,
       child: SafeArea(
-        child: AnimatedPadding(
-          duration: const Duration(milliseconds: 160),
-          padding: EdgeInsets.only(bottom: mq.viewInsets.bottom),
+        child: OverflowBox(
+          alignment: Alignment.center,
+          minHeight: mq.size.height - mq.padding.vertical,
+          maxHeight: mq.size.height - mq.padding.vertical + mq.viewInsets.bottom,
           child: DropTarget(
             onDragEntered: (_) => setState(() => _dropping = true),
             onDragExited: (_) => setState(() => _dropping = false),
@@ -2241,15 +2247,18 @@ class _ClipEditorState extends State<ClipEditor> {
   }
 
   Widget _actions() {
-    final isPhone = MediaQuery.of(context).size.width < 780;
+    final mq = MediaQuery.of(context);
+    final isPhone = mq.size.width < 780 || mq.size.height < 520;
+    final kbLift = (isPhone && _captionFocus.hasFocus) ? mq.viewInsets.bottom : 0.0;
     final btnSz = isPhone ? 40.0 : 48.0;
-    return Column(
+    final bar = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         Row(children: [
           Expanded(
             child: TextField(
               controller: _caption,
+              focusNode: _captionFocus,
               maxLength: 140,
               style: bodyStyle(isPhone ? 13 : 13.5),
               onTapOutside: (_) => FocusScope.of(context).unfocus(),
@@ -2310,6 +2319,22 @@ class _ClipEditorState extends State<ClipEditor> {
         SizedBox(height: isPhone ? 6 : 8),
         _captionEmojiStrip(isPhone),
       ],
+    );
+    if (kbLift <= 0) return bar;
+    return Transform.translate(
+      offset: Offset(0, -kbLift),
+      child: Container(
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: const Color(0xF0101015),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: _accent.withAlpha(140), width: 1.2),
+          boxShadow: const [
+            BoxShadow(color: Colors.black87, blurRadius: 18, offset: Offset(0, 6)),
+          ],
+        ),
+        child: bar,
+      ),
     );
   }
 }
@@ -3542,6 +3567,7 @@ class _StoryViewerState extends State<StoryViewer> {
     }
     final isPhone = MediaQuery.of(context).size.width < 780;
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       backgroundColor: Colors.black,
       body: Stack(
         children: [
@@ -3640,8 +3666,8 @@ class _StoryViewerState extends State<StoryViewer> {
   Widget _mobileStoryBody(Story s) {
     final when = _agoFull(s.time);
     final mq = MediaQuery.of(context);
-    final kbOpen = mq.viewInsets.bottom > 40;
-    final fullH = mq.size.height + mq.viewInsets.bottom;
+    final kbInset = mq.viewInsets.bottom;
+    final fullH = mq.size.height;
     final sheetH = (fullH * 0.41).clamp(285.0, 355.0);
 
     return SafeArea(
@@ -3652,47 +3678,46 @@ class _StoryViewerState extends State<StoryViewer> {
               ? 0.0
               : math.min(sheetH, math.max(170.0, availH - 135.0));
 
-          return Column(children: [
-            Padding(
-                padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
-                child: _segments(s)),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 2, 8, 8),
-              child: Row(children: [
-                SocialAvatar(username: s.user, size: 34, showBadge: false),
-                const SizedBox(width: 10),
-                Expanded(
-                    child: Row(children: [
-                  Flexible(
-                      child: Text(s.user,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: bodyStyle(14.5, weight: FontWeight.w800))),
-                  if (when.isNotEmpty) ...[
-                    const SizedBox(width: 8),
-                    Text(when,
-                        style: bodyStyle(12,
-                            weight: FontWeight.w600, color: Colors.white60))
-                  ],
-                ])),
-                if (!s.isClip)
+          return Stack(children: [
+            Column(children: [
+              Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+                  child: _segments(s)),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 2, 8, 8),
+                child: Row(children: [
+                  SocialAvatar(username: s.user, size: 34, showBadge: false),
+                  const SizedBox(width: 10),
+                  Expanded(
+                      child: Row(children: [
+                    Flexible(
+                        child: Text(s.user,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: bodyStyle(14.5, weight: FontWeight.w800))),
+                    if (when.isNotEmpty) ...[
+                      const SizedBox(width: 8),
+                      Text(when,
+                          style: bodyStyle(12,
+                              weight: FontWeight.w600, color: Colors.white60))
+                    ],
+                  ])),
+                  if (!s.isClip)
+                    IconButton(
+                        onPressed: _sendPrivately,
+                        icon: const Icon(Icons.send_rounded, size: 20)),
+                  if (_mine)
+                    IconButton(
+                        onPressed: _delete,
+                        icon: const Icon(Icons.delete_outline_rounded,
+                            size: 20, color: Colors.redAccent)),
                   IconButton(
-                      onPressed: _sendPrivately,
-                      icon: const Icon(Icons.send_rounded, size: 20)),
-                if (_mine)
-                  IconButton(
-                      onPressed: _delete,
-                      icon: const Icon(Icons.delete_outline_rounded,
-                          size: 20, color: Colors.redAccent)),
-                IconButton(
-                    onPressed: () => Navigator.of(context).maybePop(),
-                    icon: const Icon(Icons.close_rounded, size: 22)),
-              ]),
-            ),
-            if (!kbOpen) const Spacer(),
-            Expanded(
-              flex: kbOpen ? 1 : 0,
-              child: Center(
+                      onPressed: () => Navigator.of(context).maybePop(),
+                      icon: const Icon(Icons.close_rounded, size: 22)),
+                ]),
+              ),
+              const Spacer(),
+              Center(
                 child: AspectRatio(
                   aspectRatio: 16 / 9,
                   child: Stack(fit: StackFit.expand, children: [
@@ -3715,10 +3740,14 @@ class _StoryViewerState extends State<StoryViewer> {
                   ]),
                 ),
               ),
-            ),
-            if (!kbOpen) const Spacer(),
+              const Spacer(),
+              if (!s.isClip) SizedBox(height: effectiveSheetH),
+            ]),
             if (!s.isClip)
-              SizedBox(
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: kbInset,
                 height: effectiveSheetH,
                 child: _mobileGlassSheet(s),
               ),

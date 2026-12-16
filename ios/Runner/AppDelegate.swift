@@ -40,6 +40,7 @@ final class PalmVibePipManager: NSObject, AVPictureInPictureControllerDelegate {
   private let channel: FlutterMethodChannel
   private let player = AVPlayer()
   private var hostView: PlayerLayerView?
+  private var window: UIWindow? { activeWindow() }
   private var pipController: AVPictureInPictureController?
   private var statusObservation: NSKeyValueObservation?
   private var tickObserver: Any?
@@ -131,6 +132,7 @@ final class PalmVibePipManager: NSObject, AVPictureInPictureControllerDelegate {
         applySubtitle()
       }
       if !pipActive {
+        if let hv = hostView { window?.bringSubviewToFront(hv) }
         follow(tolerance: 2.0)
       }
     }
@@ -243,14 +245,14 @@ final class PalmVibePipManager: NSObject, AVPictureInPictureControllerDelegate {
     try? AVAudioSession.sharedInstance().setActive(true)
     hostView?.removeFromSuperview()
 
-    // iOS starts PiP by itself only for a full-size, visible player. It sits
-    // behind the opaque Flutter view, so it is never actually seen.
-    let container = PlayerLayerView(frame: window.bounds)
-    container.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    // iOS auto-PiP requires the AVPlayerLayer to be in the visible window hierarchy
+    // (not hidden behind an opaque view) with alpha > 0.01 and non-zero frame.
+    let container = PlayerLayerView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+    container.alpha = 0.015
     container.isUserInteractionEnabled = false
     container.playerLayer.player = player
     container.playerLayer.videoGravity = .resizeAspect
-    window.insertSubview(container, at: 0)
+    window.addSubview(container)
     hostView = container
 
     let controller = AVPictureInPictureController(playerLayer: container.playerLayer)
@@ -284,12 +286,6 @@ final class PalmVibePipManager: NSObject, AVPictureInPictureControllerDelegate {
     if pipController?.isPictureInPictureActive == true {
       restoring = true
       pipController?.stopPictureInPicture()
-    }
-    if let problem = lastProblem {
-      lastProblem = nil
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-        self?.channel.invokeMethod("pipError", arguments: problem)
-      }
     }
   }
 
