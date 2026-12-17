@@ -1,5 +1,6 @@
 // Player settings (speed, volume boost, subtitle look), the Accessibility
 // panel and the subtitle colour picker (swatches + colour wheel + hex code).
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
@@ -29,6 +30,26 @@ class PlayerPrefs extends ChangeNotifier {
   int subHeight = 20;
   bool timeComments = true; // timestamp comment bubbles
 
+  // Saving is debounced and only writes the keys that really changed.
+  // Before, every key press (and every key repeat while holding one) wrote
+  // all 10 keys one after another, and on Windows each write rewrites the
+  // whole prefs file, which froze the app for a moment.
+  Timer? _saveTimer;
+  final Map<String, Object> _saved = {};
+
+  Map<String, Object> _snapshot() => {
+        'pv_speed': speed,
+        'pv_volume': volume,
+        'pv_zoom': zoom,
+        'pv_glass': glass,
+        'pv_autoskip': autoSkip,
+        'pv_sub_color': subColor.toARGB32(),
+        'pv_sub_size': subSize,
+        'pv_sub_delay': subDelay,
+        'pv_sub_height': subHeight,
+        'pv_time_comments': timeComments,
+      };
+
   Future<void> load() async {
     final p = await SharedPreferences.getInstance();
     speed = p.getDouble('pv_speed') ?? 1.0;
@@ -41,25 +62,40 @@ class PlayerPrefs extends ChangeNotifier {
     subDelay = p.getDouble('pv_sub_delay') ?? 0.0;
     subHeight = p.getInt('pv_sub_height') ?? 20;
     timeComments = p.getBool('pv_time_comments') ?? true;
+    _saved
+      ..clear()
+      ..addAll(_snapshot());
   }
 
   void changed() {
     notifyListeners();
-    _save();
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 600), _save);
+  }
+
+  /// Writes any pending change right now (call when the app is closing).
+  Future<void> flush() async {
+    if (_saveTimer?.isActive ?? false) {
+      _saveTimer!.cancel();
+      await _save();
+    }
   }
 
   Future<void> _save() async {
     final p = await SharedPreferences.getInstance();
-    await p.setDouble('pv_speed', speed);
-    await p.setInt('pv_volume', volume);
-    await p.setInt('pv_zoom', zoom);
-    await p.setBool('pv_glass', glass);
-    await p.setBool('pv_autoskip', autoSkip);
-    await p.setInt('pv_sub_color', subColor.toARGB32());
-    await p.setInt('pv_sub_size', subSize);
-    await p.setDouble('pv_sub_delay', subDelay);
-    await p.setInt('pv_sub_height', subHeight);
-    await p.setBool('pv_time_comments', timeComments);
+    final now = _snapshot();
+    for (final e in now.entries) {
+      if (_saved[e.key] == e.value) continue;
+      final v = e.value;
+      if (v is double) {
+        await p.setDouble(e.key, v);
+      } else if (v is int) {
+        await p.setInt(e.key, v);
+      } else if (v is bool) {
+        await p.setBool(e.key, v);
+      }
+      _saved[e.key] = v;
+    }
   }
 
   double _r1(double v) => (v * 10).round() / 10;
@@ -137,9 +173,11 @@ double? _num(String t) =>
 
 /// The number box between - and +: click it to type a value yourself.
 class _EditableValue extends StatefulWidget {
-  const _EditableValue({required this.text, required this.onSubmit});
+  const _EditableValue(
+      {required this.text, required this.onSubmit, this.width = 72});
   final String text;
   final ValueChanged<String> onSubmit;
+  final double width;
 
   @override
   State<_EditableValue> createState() => _EditableValueState();
@@ -174,7 +212,7 @@ class _EditableValueState extends State<_EditableValue> {
             setState(() => _editing = true);
           },
           child: Container(
-            width: 72,
+            width: widget.width,
             padding: const EdgeInsets.symmetric(vertical: 5),
             decoration: BoxDecoration(
               color: Colors.white.withAlpha(18),
@@ -189,7 +227,7 @@ class _EditableValueState extends State<_EditableValue> {
       );
     }
     return SizedBox(
-      width: 72,
+      width: widget.width,
       child: TextField(
         controller: _c,
         autofocus: true,
@@ -223,11 +261,14 @@ Future<void> showAccessibilityPanel(BuildContext context,
   );
 }
 
-/// Round - / + button with pointer cursor and hover expansion.
+/// Round - / + button. Tap once for one step; hold it and it keeps going,
+/// faster the longer you hold, so big changes (volume boost, delay) are quick.
 class _StepCircleButton extends StatefulWidget {
-  const _StepCircleButton({required this.icon, required this.onTap});
+  const _StepCircleButton(
+      {required this.icon, required this.onTap, this.size = 30});
   final IconData icon;
   final VoidCallback onTap;
+  final double size;
 
   @override
   State<_StepCircleButton> createState() => _StepCircleButtonState();
@@ -235,27 +276,69 @@ class _StepCircleButton extends StatefulWidget {
 
 class _StepCircleButtonState extends State<_StepCircleButton> {
   bool _hover = false;
+  bool _down = false;
+  Timer? _timer;
+  int _ticks = 0;
+
+  void _start() {
+    _stop();
+    _ticks = 0;
+    widget.onTap();
+    _timer = Timer(const Duration(milliseconds: 380), _repeat);
+  }
+
+  void _repeat() {
+    if (!mounted) return;
+    widget.onTap();
+    _ticks++;
+    final ms = _ticks < 12 ? 90 : (_ticks < 30 ? 55 : 30);
+    _timer = Timer(Duration(milliseconds: ms), _repeat);
+  }
+
+  void _stop() {
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  @override
+  void dispose() {
+    _stop();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    final lit = _hover || _down;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
+      child: Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: (_) {
+          setState(() => _down = true);
+          _start();
+        },
+        onPointerUp: (_) {
+          _stop();
+          if (mounted) setState(() => _down = false);
+        },
+        onPointerCancel: (_) {
+          _stop();
+          if (mounted) setState(() => _down = false);
+        },
         child: AnimatedScale(
-          scale: _hover ? 1.15 : 1.0,
+          scale: _down ? 0.92 : (_hover ? 1.15 : 1.0),
           duration: const Duration(milliseconds: 140),
           curve: Curves.easeOutBack,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 140),
-            width: 30,
-            height: 30,
+            width: widget.size,
+            height: widget.size,
             decoration: BoxDecoration(
-              color: _hover ? Colors.white : Colors.white.withAlpha(230),
+              color: lit ? Colors.white : Colors.white.withAlpha(230),
               shape: BoxShape.circle,
-              boxShadow: _hover
+              boxShadow: lit
                   ? [
                       BoxShadow(
                           color: const Color(0xFFE040FB).withAlpha(140),
@@ -263,7 +346,8 @@ class _StepCircleButtonState extends State<_StepCircleButton> {
                     ]
                   : null,
             ),
-            child: Icon(widget.icon, size: 18, color: Colors.black),
+            child:
+                Icon(widget.icon, size: widget.size * 0.6, color: Colors.black),
           ),
         ),
       ),
@@ -275,21 +359,23 @@ class _Panel extends StatelessWidget {
   const _Panel({required this.onReport});
   final VoidCallback onReport;
 
-  Widget _sectionHeader(String title) => Padding(
-        padding: const EdgeInsets.only(bottom: 10),
+  static const _accent = Color(0xFFE040FB);
+
+  Widget _sectionHeader(String title, bool c) => Padding(
+        padding: EdgeInsets.only(bottom: c ? 5 : 10),
         child: Text(
           title.toUpperCase(),
-          style: bodyStyle(12,
-                  weight: FontWeight.w900, color: const Color(0xFFE040FB))
+          style: bodyStyle(c ? 11 : 12, weight: FontWeight.w900, color: _accent)
               .copyWith(letterSpacing: 1.6),
         ),
       );
 
-  Widget _sectionCard(List<Widget> children) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+  Widget _sectionCard(List<Widget> children, bool c) => Container(
+        padding:
+            EdgeInsets.symmetric(horizontal: c ? 14 : 20, vertical: c ? 4 : 10),
         decoration: BoxDecoration(
           color: Colors.black.withAlpha(55),
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(c ? 16 : 20),
           border: Border.all(color: Colors.white.withAlpha(26)),
         ),
         child: Column(
@@ -297,55 +383,61 @@ class _Panel extends StatelessWidget {
       );
 
   Widget _step(String label, String value, VoidCallback minus,
-          VoidCallback plus, ValueChanged<String> onEdit) =>
+          VoidCallback plus, ValueChanged<String> onEdit, bool c) =>
       Padding(
-        padding: const EdgeInsets.symmetric(vertical: 11),
+        padding: EdgeInsets.symmetric(vertical: c ? 4 : 11),
         child: Row(children: [
           Expanded(
-              child:
-                  Text(label, style: bodyStyle(16, weight: FontWeight.w800))),
-          _StepCircleButton(icon: Icons.remove_rounded, onTap: minus),
-          const SizedBox(width: 8),
-          _EditableValue(text: value, onSubmit: onEdit),
-          const SizedBox(width: 8),
-          _StepCircleButton(icon: Icons.add_rounded, onTap: plus),
+              child: Text(label,
+                  style: bodyStyle(c ? 14 : 16, weight: FontWeight.w800))),
+          _StepCircleButton(
+              icon: Icons.remove_rounded, onTap: minus, size: c ? 28 : 30),
+          SizedBox(width: c ? 6 : 8),
+          _EditableValue(text: value, onSubmit: onEdit, width: c ? 62 : 72),
+          SizedBox(width: c ? 6 : 8),
+          _StepCircleButton(
+              icon: Icons.add_rounded, onTap: plus, size: c ? 28 : 30),
         ]),
       );
 
-  Widget _toggle(String label, bool value, ValueChanged<bool> onChanged) =>
+  Widget _toggle(
+          String label, bool value, ValueChanged<bool> onChanged, bool c) =>
       Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
+        padding: EdgeInsets.symmetric(vertical: c ? 0 : 4),
         child: Row(children: [
           Expanded(
-              child:
-                  Text(label, style: bodyStyle(16, weight: FontWeight.w800))),
+              child: Text(label,
+                  style: bodyStyle(c ? 14 : 16, weight: FontWeight.w800))),
           MouseRegion(
             cursor: SystemMouseCursors.click,
             child: Switch(
               value: value,
               onChanged: onChanged,
+              materialTapTargetSize:
+                  c ? MaterialTapTargetSize.shrinkWrap : null,
               activeThumbColor: Colors.white,
-              activeTrackColor: const Color(0xFFE040FB),
+              activeTrackColor: _accent,
             ),
           ),
         ]),
       );
-  @override
-  Widget build(BuildContext context) {
-    final p = PlayerPrefs.instance;
-    return Dialog(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      insetPadding: const EdgeInsets.all(32),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 1020, maxHeight: 680),
+
+  Future<bool?> _confirmReset(BuildContext context) {
+    return showDialog<bool>(
+      context: context,
+      barrierColor: Colors.black38,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(28),
+          borderRadius: BorderRadius.circular(24),
           child: BackdropFilter(
             filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
             child: Container(
+              width: 360,
+              padding: const EdgeInsets.fromLTRB(24, 22, 24, 20),
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(28),
+                borderRadius: BorderRadius.circular(24),
                 gradient: const LinearGradient(
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
@@ -353,282 +445,305 @@ class _Panel extends StatelessWidget {
                 ),
                 border: Border.all(color: const Color(0x5AFFFFFF), width: 1.4),
               ),
-              padding: const EdgeInsets.fromLTRB(36, 26, 36, 30),
-              child: ListenableBuilder(
-                listenable: p,
-                builder: (context, _) => Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(children: [
-                      Expanded(
-                        child: Text('ACCESSIBILITY',
-                            style: bodyStyle(22,
-                                    weight: FontWeight.w900,
-                                    color: const Color(0xFFE040FB))
-                                .copyWith(letterSpacing: 2)),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Reset to defaults?', style: displayStyle(19)),
+                  const SizedBox(height: 8),
+                  Text(
+                    'This will restore playback speed, volume boost, zoom, and all subtitle settings.',
+                    style: bodyStyle(13.5, color: Colors.white70, height: 1.35),
+                  ),
+                  const SizedBox(height: 18),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx, false),
+                        child: const Text('Cancel'),
                       ),
-                      TextButton.icon(
-                        style: TextButton.styleFrom(
+                      const SizedBox(width: 8),
+                      FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: _accent,
                           foregroundColor: Colors.white,
-                          backgroundColor: Colors.white.withAlpha(24),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 14, vertical: 10),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14)),
                         ),
-                        onPressed: () async {
-                          final ok = await showDialog<bool>(
-                            context: context,
-                            barrierColor: Colors.black38,
-                            builder: (ctx) => Dialog(
-                              backgroundColor: Colors.transparent,
-                              elevation: 0,
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(24),
-                                child: BackdropFilter(
-                                  filter:
-                                      ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-                                  child: Container(
-                                    width: 360,
-                                    padding: const EdgeInsets.fromLTRB(
-                                        24, 22, 24, 20),
-                                    decoration: BoxDecoration(
-                                      borderRadius: BorderRadius.circular(24),
-                                      gradient: const LinearGradient(
-                                        begin: Alignment.topLeft,
-                                        end: Alignment.bottomRight,
-                                        colors: [
-                                          Color(0x3EFFFFFF),
-                                          Color(0x34E040FB)
-                                        ],
-                                      ),
-                                      border: Border.all(
-                                          color: const Color(0x5AFFFFFF),
-                                          width: 1.4),
-                                    ),
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text('Reset to defaults?',
-                                            style: displayStyle(19)),
-                                        const SizedBox(height: 8),
-                                        Text(
-                                          'This will restore playback speed, volume boost, zoom, and all subtitle settings.',
-                                          style: bodyStyle(13.5,
-                                              color: Colors.white70,
-                                              height: 1.35),
-                                        ),
-                                        const SizedBox(height: 18),
-                                        Row(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.end,
-                                          children: [
-                                            TextButton(
-                                              onPressed: () =>
-                                                  Navigator.pop(ctx, false),
-                                              child: const Text('Cancel'),
-                                            ),
-                                            const SizedBox(width: 8),
-                                            FilledButton(
-                                              style: FilledButton.styleFrom(
-                                                backgroundColor:
-                                                    const Color(0xFFE040FB),
-                                                foregroundColor: Colors.white,
-                                              ),
-                                              onPressed: () =>
-                                                  Navigator.pop(ctx, true),
-                                              child: const Text('Reset'),
-                                            ),
-                                          ],
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          );
-                          if (ok == true) p.resetDefaults();
-                        },
-                        icon: const Icon(Icons.restart_alt_rounded, size: 18),
-                        label: Text('Reset to Defaults',
-                            style: bodyStyle(13, weight: FontWeight.w800)),
+                        onPressed: () => Navigator.pop(ctx, true),
+                        child: const Text('Reset'),
                       ),
-                      const SizedBox(width: 10),
-                      IconButton.filled(
-                        style: IconButton.styleFrom(
-                            backgroundColor: Colors.white.withAlpha(28)),
-                        onPressed: () => Navigator.of(context).pop(),
-                        icon: const Icon(Icons.close_rounded),
-                      ),
-                    ]),
-                    const SizedBox(height: 18),
-                    Flexible(
-                      child: SingleChildScrollView(
-                        child: LayoutBuilder(builder: (context, constraints) {
-                          final isPhone =
-                              MediaQuery.of(context).size.width < 780;
-                          final leftCol = Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              _sectionHeader('Playback & Video'),
-                              _sectionCard([
-                                _step(
-                                    'Playback Speed',
-                                    '${p.speed.toStringAsFixed(1)}x',
-                                    () => p.stepSpeed(-1),
-                                    () => p.stepSpeed(1), (t) {
-                                  final v = _num(t);
-                                  if (v != null) p.setSpeed(v);
-                                }),
-                                _step(
-                                    'Audio Boost',
-                                    '${p.volume}%',
-                                    () => p.stepVolume(-1),
-                                    () => p.stepVolume(1), (t) {
-                                  final v = _num(t);
-                                  if (v != null) p.setVolume(v.round());
-                                }),
-                                Padding(
-                                  padding:
-                                      const EdgeInsets.symmetric(vertical: 11),
-                                  child: Row(children: [
-                                    Expanded(
-                                      child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text('Zoom Level',
-                                                style: bodyStyle(16,
-                                                    weight: FontWeight.w800)),
-                                            Text(zoomNames[p.zoom],
-                                                style: bodyStyle(13.5,
-                                                    color: Colors.white60)),
-                                          ]),
-                                    ),
-                                    IconButton(
-                                      tooltip: 'Cycle zoom mode',
-                                      onPressed: () {
-                                        p.zoom =
-                                            (p.zoom + 1) % zoomNames.length;
-                                        p.changed();
-                                      },
-                                      icon: const Icon(Icons.zoom_in_rounded,
-                                          size: 26),
-                                    ),
-                                  ]),
-                                ),
-                              ]),
-                              const SizedBox(height: 20),
-                              _sectionHeader('Experience'),
-                              _sectionCard([
-                                _toggle('Auto-Skip Intro', p.autoSkip, (v) {
-                                  p.autoSkip = v;
-                                  p.changed();
-                                }),
-                                _toggle('Timestamp Comments', p.timeComments,
-                                    (v) {
-                                  p.timeComments = v;
-                                  p.changed();
-                                }),
-                              ]),
-                              const SizedBox(height: 20),
-                              SizedBox(
-                                width: double.infinity,
-                                child: OutlinedButton(
-                                  style: OutlinedButton.styleFrom(
-                                    foregroundColor: Colors.redAccent,
-                                    backgroundColor: const Color(0x663A1010),
-                                    side: const BorderSide(
-                                        color: Colors.redAccent),
-                                    shape: RoundedRectangleBorder(
-                                        borderRadius:
-                                            BorderRadius.circular(16)),
-                                    padding: const EdgeInsets.symmetric(
-                                        vertical: 18),
-                                  ),
-                                  onPressed: () {
-                                    Navigator.of(context).pop();
-                                    onReport();
-                                  },
-                                  child: Text('REPORT ISSUE',
-                                      style: bodyStyle(14.5,
-                                          weight: FontWeight.w900,
-                                          color: Colors.redAccent)),
-                                ),
-                              ),
-                            ],
-                          );
-                          final rightCol = Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              _sectionHeader('Subtitles'),
-                              _sectionCard([
-                                _toggle('Glass Subtitles', p.glass, (v) {
-                                  p.glass = v;
-                                  p.changed();
-                                }),
-                                _ShadeColorRow(
-                                  color: p.subColor,
-                                  onChanged: (c) {
-                                    p.subColor = c;
-                                    p.changed();
-                                  },
-                                ),
-                                _step(
-                                    'Subtitle Size',
-                                    '${p.subSize}',
-                                    () => p.stepSubSize(-1),
-                                    () => p.stepSubSize(1), (t) {
-                                  final v = _num(t);
-                                  if (v != null) p.setSubSize(v.round());
-                                }),
-                                _step(
-                                    'Subtitle Delay',
-                                    '${p.subDelay.toStringAsFixed(1)}s',
-                                    () => p.stepDelay(-1),
-                                    () => p.stepDelay(1), (t) {
-                                  final v = _num(t);
-                                  if (v != null) p.setDelay(v);
-                                }),
-                                _step(
-                                    'Subtitle Height',
-                                    '${p.subHeight}',
-                                    () => p.stepHeight(-1),
-                                    () => p.stepHeight(1), (t) {
-                                  final v = _num(t);
-                                  if (v != null) p.setHeight(v.round());
-                                }),
-                              ]),
-                            ],
-                          );
-                          if (isPhone) {
-                            return Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                leftCol,
-                                const SizedBox(height: 18),
-                                rightCol
-                              ],
-                            );
-                          }
-                          return Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(child: leftCol),
-                              const SizedBox(width: 32),
-                              Expanded(child: rightCol),
-                            ],
-                          );
-                        }),
-                      ),
-                    ),
-                  ],
-                ),
+                    ],
+                  ),
+                ],
               ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _header(BuildContext context, PlayerPrefs p, bool c) {
+    return Row(children: [
+      Expanded(
+        child: Text('ACCESSIBILITY',
+            style:
+                bodyStyle(c ? 16 : 22, weight: FontWeight.w900, color: _accent)
+                    .copyWith(letterSpacing: c ? 1.5 : 2)),
+      ),
+      if (c) ...[
+        OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(
+            foregroundColor: Colors.redAccent,
+            backgroundColor: const Color(0x663A1010),
+            side: const BorderSide(color: Colors.redAccent),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            minimumSize: Size.zero,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+          onPressed: () {
+            Navigator.of(context).pop();
+            onReport();
+          },
+          icon: const Icon(Icons.flag_rounded, size: 15),
+          label: Text('Report',
+              style: bodyStyle(12,
+                  weight: FontWeight.w900, color: Colors.redAccent)),
+        ),
+        const SizedBox(width: 8),
+      ],
+      TextButton.icon(
+        style: TextButton.styleFrom(
+          foregroundColor: Colors.white,
+          backgroundColor: Colors.white.withAlpha(24),
+          padding: EdgeInsets.symmetric(
+              horizontal: c ? 10 : 14, vertical: c ? 6 : 10),
+          minimumSize: Size.zero,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(c ? 12 : 14)),
+        ),
+        onPressed: () async {
+          final ok = await _confirmReset(context);
+          if (ok == true) p.resetDefaults();
+        },
+        icon: Icon(Icons.restart_alt_rounded, size: c ? 16 : 18),
+        label: Text(c ? 'Reset' : 'Reset to Defaults',
+            style: bodyStyle(c ? 12 : 13, weight: FontWeight.w800)),
+      ),
+      SizedBox(width: c ? 6 : 10),
+      IconButton.filled(
+        style:
+            IconButton.styleFrom(backgroundColor: Colors.white.withAlpha(28)),
+        padding: c ? EdgeInsets.zero : null,
+        constraints:
+            c ? const BoxConstraints(minWidth: 32, minHeight: 32) : null,
+        iconSize: c ? 18 : 24,
+        onPressed: () => Navigator.of(context).pop(),
+        icon: const Icon(Icons.close_rounded),
+      ),
+    ]);
+  }
+
+  Widget _columns(BuildContext context, PlayerPrefs p, bool c, bool twoCol) {
+    final gap = SizedBox(height: c ? 8 : 20);
+    final left = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _sectionHeader('Playback & Video', c),
+        _sectionCard([
+          _step('Playback Speed', '${p.speed.toStringAsFixed(1)}x',
+              () => p.stepSpeed(-1), () => p.stepSpeed(1), (t) {
+            final v = _num(t);
+            if (v != null) p.setSpeed(v);
+          }, c),
+          _step('Audio Boost', '${p.volume}%', () => p.stepVolume(-1),
+              () => p.stepVolume(1), (t) {
+            final v = _num(t);
+            if (v != null) p.setVolume(v.round());
+          }, c),
+          Padding(
+            padding: EdgeInsets.symmetric(vertical: c ? 2 : 11),
+            child: Row(children: [
+              Expanded(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Zoom Level',
+                          style:
+                              bodyStyle(c ? 14 : 16, weight: FontWeight.w800)),
+                      Text(zoomNames[p.zoom],
+                          style:
+                              bodyStyle(c ? 12 : 13.5, color: Colors.white60)),
+                    ]),
+              ),
+              IconButton(
+                tooltip: 'Cycle zoom mode',
+                padding: c ? EdgeInsets.zero : null,
+                constraints: c
+                    ? const BoxConstraints(minWidth: 34, minHeight: 34)
+                    : null,
+                onPressed: () {
+                  p.zoom = (p.zoom + 1) % zoomNames.length;
+                  p.changed();
+                },
+                icon: Icon(Icons.zoom_in_rounded, size: c ? 22 : 26),
+              ),
+            ]),
+          ),
+        ], c),
+        gap,
+        _sectionHeader('Experience', c),
+        _sectionCard([
+          _toggle('Auto-Skip Intro', p.autoSkip, (v) {
+            p.autoSkip = v;
+            p.changed();
+          }, c),
+          _toggle('Timestamp Comments', p.timeComments, (v) {
+            p.timeComments = v;
+            p.changed();
+          }, c),
+        ], c),
+        if (!c) ...[
+          gap,
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.redAccent,
+                backgroundColor: const Color(0x663A1010),
+                side: const BorderSide(color: Colors.redAccent),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16)),
+                padding: const EdgeInsets.symmetric(vertical: 18),
+              ),
+              onPressed: () {
+                Navigator.of(context).pop();
+                onReport();
+              },
+              child: Text('REPORT ISSUE',
+                  style: bodyStyle(14.5,
+                      weight: FontWeight.w900, color: Colors.redAccent)),
+            ),
+          ),
+        ],
+      ],
+    );
+    final right = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _sectionHeader('Subtitles', c),
+        _sectionCard([
+          _toggle('Glass Subtitles', p.glass, (v) {
+            p.glass = v;
+            p.changed();
+          }, c),
+          _ShadeColorRow(
+            color: p.subColor,
+            compact: c,
+            onChanged: (col) {
+              p.subColor = col;
+              p.changed();
+            },
+          ),
+          _step('Subtitle Size', '${p.subSize}', () => p.stepSubSize(-1),
+              () => p.stepSubSize(1), (t) {
+            final v = _num(t);
+            if (v != null) p.setSubSize(v.round());
+          }, c),
+          _step('Subtitle Delay', '${p.subDelay.toStringAsFixed(1)}s',
+              () => p.stepDelay(-1), () => p.stepDelay(1), (t) {
+            final v = _num(t);
+            if (v != null) p.setDelay(v);
+          }, c),
+          _step('Subtitle Height', '${p.subHeight}', () => p.stepHeight(-1),
+              () => p.stepHeight(1), (t) {
+            final v = _num(t);
+            if (v != null) p.setHeight(v.round());
+          }, c),
+        ], c),
+      ],
+    );
+    if (!twoCol) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [left, SizedBox(height: c ? 8 : 18), right],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(child: left),
+        SizedBox(width: c ? 16 : 32),
+        Expanded(child: right),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = PlayerPrefs.instance;
+    final mq = MediaQuery.of(context).size;
+    // Phones (portrait or landscape): everything is shrunk to fit the screen,
+    // so there is nothing to scroll.
+    final c = mq.width < 780 || mq.height < 600;
+    final twoCol = mq.width >= 560;
+
+    final panel = ListenableBuilder(
+      listenable: p,
+      builder: (context, _) {
+        final header = _header(context, p, c);
+        final cols = _columns(context, p, c, twoCol);
+        if (c) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [header, const SizedBox(height: 8), cols],
+          );
+        }
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            header,
+            const SizedBox(height: 18),
+            Flexible(child: SingleChildScrollView(child: cols)),
+          ],
+        );
+      },
+    );
+
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      insetPadding: EdgeInsets.all(c ? 8 : 32),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1020, maxHeight: 680),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(c ? 22 : 28),
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+            child: Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(c ? 22 : 28),
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0x3EFFFFFF), Color(0x34E040FB)],
+                ),
+                border: Border.all(color: const Color(0x5AFFFFFF), width: 1.4),
+              ),
+              padding: c
+                  ? const EdgeInsets.all(14)
+                  : const EdgeInsets.fromLTRB(36, 26, 36, 30),
+              child: c
+                  ? FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: SizedBox(width: twoCol ? 700 : 360, child: panel),
+                    )
+                  : panel,
             ),
           ),
         ),
@@ -638,9 +753,11 @@ class _Panel extends StatelessWidget {
 }
 
 class _ShadeColorRow extends StatefulWidget {
-  const _ShadeColorRow({required this.color, required this.onChanged});
+  const _ShadeColorRow(
+      {required this.color, required this.onChanged, this.compact = false});
   final Color color;
   final ValueChanged<Color> onChanged;
+  final bool compact;
 
   @override
   State<_ShadeColorRow> createState() => _ShadeColorRowState();
@@ -699,11 +816,12 @@ class _ShadeColorRowState extends State<_ShadeColorRow> {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 14),
+      padding: EdgeInsets.symmetric(vertical: widget.compact ? 5 : 14),
       child: Row(children: [
         Expanded(
-          child: Text('Subtitle Shade Color',
-              style: bodyStyle(16, weight: FontWeight.w800)),
+          child: Text(widget.compact ? 'Shade Color' : 'Subtitle Shade Color',
+              style:
+                  bodyStyle(widget.compact ? 14 : 16, weight: FontWeight.w800)),
         ),
         MouseRegion(
           cursor: SystemMouseCursors.click,
@@ -844,17 +962,19 @@ class _ColorPickerState extends State<_ColorPicker> {
 
   @override
   Widget build(BuildContext context) {
-    final isPhone = MediaQuery.of(context).size.width < 780;
+    final mq = MediaQuery.of(context).size;
+    final isPhone = mq.width < 780 || mq.height < 600;
+    final twoCol = mq.width >= 560;
     return Dialog(
       backgroundColor: Colors.transparent,
       elevation: 0,
-      insetPadding: EdgeInsets.all(isPhone ? 16 : 32),
+      insetPadding: EdgeInsets.all(isPhone ? 8 : 32),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(24),
         child: BackdropFilter(
           filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
           child: Container(
-            padding: EdgeInsets.all(isPhone ? 18 : 28),
+            padding: EdgeInsets.all(isPhone ? 14 : 28),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(24),
               gradient: const LinearGradient(
@@ -866,138 +986,148 @@ class _ColorPickerState extends State<_ColorPicker> {
             ),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 640),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Subtitle background color',
-                        style: displayStyle(isPhone ? 18 : 20)),
-                    SizedBox(height: isPhone ? 14 : 20),
-                    Flex(
-                        direction: isPhone ? Axis.vertical : Axis.horizontal,
-                        crossAxisAlignment: isPhone
-                            ? CrossAxisAlignment.center
-                            : CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          // colour wheel + brightness
-                          Column(children: [
-                            _Wheel(hsv: _hsv, onChanged: _set),
-                            const SizedBox(height: 12),
-                            SizedBox(
-                              width: 220,
-                              child: SliderTheme(
-                                data: SliderTheme.of(context).copyWith(
-                                    activeTrackColor: _color,
-                                    thumbColor: Colors.white,
-                                    trackHeight: 6),
-                                child: Slider(
-                                  value: _hsv.value,
-                                  onChanged: (v) => _set(_hsv.withValue(v)),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: SizedBox(
+                  width: twoCol ? 600 : 340,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Subtitle background color',
+                          style: displayStyle(isPhone ? 18 : 20)),
+                      SizedBox(height: isPhone ? 10 : 20),
+                      Flex(
+                          direction: twoCol ? Axis.horizontal : Axis.vertical,
+                          crossAxisAlignment: twoCol
+                              ? CrossAxisAlignment.start
+                              : CrossAxisAlignment.center,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            // colour wheel + brightness
+                            Column(children: [
+                              _Wheel(hsv: _hsv, onChanged: _set),
+                              const SizedBox(height: 12),
+                              SizedBox(
+                                width: 220,
+                                child: SliderTheme(
+                                  data: SliderTheme.of(context).copyWith(
+                                      activeTrackColor: _color,
+                                      thumbColor: Colors.white,
+                                      trackHeight: 6),
+                                  child: Slider(
+                                    value: _hsv.value,
+                                    onChanged: (v) => _set(_hsv.withValue(v)),
+                                  ),
                                 ),
                               ),
-                            ),
-                            Text('Brightness',
-                                style: bodyStyle(12, color: AppColors.textDim)),
-                          ]),
-                          SizedBox(
-                              width: isPhone ? 0 : 32,
-                              height: isPhone ? 16 : 0),
-                          Flexible(
-                            fit: FlexFit.loose,
-                            child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text('Color chart',
-                                      style: bodyStyle(13,
-                                          color: AppColors.textDim)),
-                                  const SizedBox(height: 10),
-                                  Wrap(spacing: 10, runSpacing: 10, children: [
-                                    for (final s in _swatches)
-                                      InkWell(
-                                        customBorder: const CircleBorder(),
-                                        onTap: () =>
-                                            _set(HSVColor.fromColor(Color(s))),
-                                        child: Container(
-                                          width: 30,
-                                          height: 30,
-                                          decoration: BoxDecoration(
-                                            color: Color(s),
-                                            shape: BoxShape.circle,
-                                            border: Border.all(
-                                                color: (_color.toARGB32() &
-                                                            0xFFFFFF) ==
-                                                        (s & 0xFFFFFF)
-                                                    ? Colors.white
-                                                    : Colors.white24,
-                                                width: (_color.toARGB32() &
-                                                            0xFFFFFF) ==
-                                                        (s & 0xFFFFFF)
-                                                    ? 3
-                                                    : 1),
-                                          ),
+                              Text('Brightness',
+                                  style:
+                                      bodyStyle(12, color: AppColors.textDim)),
+                            ]),
+                            SizedBox(
+                                width: twoCol ? 32 : 0,
+                                height: twoCol ? 0 : 16),
+                            Flexible(
+                              fit: FlexFit.loose,
+                              child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text('Color chart',
+                                        style: bodyStyle(13,
+                                            color: AppColors.textDim)),
+                                    const SizedBox(height: 10),
+                                    Wrap(
+                                        spacing: 10,
+                                        runSpacing: 10,
+                                        children: [
+                                          for (final s in _swatches)
+                                            InkWell(
+                                              customBorder:
+                                                  const CircleBorder(),
+                                              onTap: () => _set(
+                                                  HSVColor.fromColor(Color(s))),
+                                              child: Container(
+                                                width: 30,
+                                                height: 30,
+                                                decoration: BoxDecoration(
+                                                  color: Color(s),
+                                                  shape: BoxShape.circle,
+                                                  border: Border.all(
+                                                      color: (_color.toARGB32() &
+                                                                  0xFFFFFF) ==
+                                                              (s & 0xFFFFFF)
+                                                          ? Colors.white
+                                                          : Colors.white24,
+                                                      width: (_color.toARGB32() &
+                                                                  0xFFFFFF) ==
+                                                              (s & 0xFFFFFF)
+                                                          ? 3
+                                                          : 1),
+                                                ),
+                                              ),
+                                            ),
+                                        ]),
+                                    const SizedBox(height: 20),
+                                    Text('Hex code',
+                                        style: bodyStyle(13,
+                                            color: AppColors.textDim)),
+                                    const SizedBox(height: 8),
+                                    SizedBox(
+                                      width: 160,
+                                      child: TextField(
+                                        controller: _hex,
+                                        onChanged: _onHex,
+                                        maxLength: 7,
+                                        style: bodyStyle(15,
+                                            weight: FontWeight.w700),
+                                        decoration: InputDecoration(
+                                          counterText: '',
+                                          isDense: true,
+                                          filled: true,
+                                          fillColor: Colors.white.withAlpha(22),
+                                          border: OutlineInputBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(12),
+                                              borderSide: BorderSide(
+                                                  color: Colors.white
+                                                      .withAlpha(45))),
                                         ),
                                       ),
-                                  ]),
-                                  const SizedBox(height: 20),
-                                  Text('Hex code',
-                                      style: bodyStyle(13,
-                                          color: AppColors.textDim)),
-                                  const SizedBox(height: 8),
-                                  SizedBox(
-                                    width: 160,
-                                    child: TextField(
-                                      controller: _hex,
-                                      onChanged: _onHex,
-                                      maxLength: 7,
-                                      style: bodyStyle(15,
-                                          weight: FontWeight.w700),
-                                      decoration: InputDecoration(
-                                        counterText: '',
-                                        isDense: true,
-                                        filled: true,
-                                        fillColor: Colors.white.withAlpha(22),
-                                        border: OutlineInputBorder(
-                                            borderRadius:
-                                                BorderRadius.circular(12),
-                                            borderSide: BorderSide(
-                                                color: Colors.white
-                                                    .withAlpha(45))),
+                                    ),
+                                    const SizedBox(height: 20),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 18, vertical: 10),
+                                      decoration: BoxDecoration(
+                                        color: _color.withAlpha(150),
+                                        borderRadius: BorderRadius.circular(14),
+                                        border:
+                                            Border.all(color: Colors.white24),
                                       ),
+                                      child: Text('Sample subtitle',
+                                          style: bodyStyle(18,
+                                              weight: FontWeight.w800)),
                                     ),
-                                  ),
-                                  const SizedBox(height: 20),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 18, vertical: 10),
-                                    decoration: BoxDecoration(
-                                      color: _color.withAlpha(150),
-                                      borderRadius: BorderRadius.circular(14),
-                                      border: Border.all(color: Colors.white24),
-                                    ),
-                                    child: Text('Sample subtitle',
-                                        style: bodyStyle(18,
-                                            weight: FontWeight.w800)),
-                                  ),
-                                ]),
-                          ),
-                        ]),
-                    SizedBox(height: isPhone ? 16 : 24),
-                    Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-                      TextButton(
-                          onPressed: () => Navigator.pop(context),
-                          child: const Text('Cancel')),
-                      const SizedBox(width: 8),
-                      FilledButton(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: const Color(0xFFE040FB),
-                            foregroundColor: Colors.white,
-                          ),
-                          onPressed: () => Navigator.pop(context, _color),
-                          child: const Text('Apply')),
-                    ]),
-                  ],
+                                  ]),
+                            ),
+                          ]),
+                      SizedBox(height: isPhone ? 10 : 24),
+                      Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                        TextButton(
+                            onPressed: () => Navigator.pop(context),
+                            child: const Text('Cancel')),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFFE040FB),
+                              foregroundColor: Colors.white,
+                            ),
+                            onPressed: () => Navigator.pop(context, _color),
+                            child: const Text('Apply')),
+                      ]),
+                    ],
+                  ),
                 ),
               ),
             ),

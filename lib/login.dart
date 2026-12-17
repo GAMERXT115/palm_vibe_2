@@ -165,7 +165,7 @@ class SessionGate {
     await _persistAccounts(list);
   }
 
-  static Future<void> load() async {
+    static Future<void> load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       rememberMe = prefs.getBool(_rememberKey) ?? true;
@@ -207,8 +207,13 @@ class SessionGate {
         if (user.isNotEmpty) await prefs.setString(_userKey, user);
       }
 
+      // 2+ saved accounts -> always show "Who's watching?".
+      // Exactly 1 -> auto sign in as before.
+      final needPicker = parsed.length >= 2;
+
       signedOut.value = flag && parsed.isEmpty;
-      activeUser = flag ? '' : user;
+      activeUser = (flag || needPicker) ? '' : user;
+      switching.value = needPicker;
     } catch (_) {}
     _applyDownloads();
   }
@@ -5488,11 +5493,15 @@ class _SavedProfileScreenState extends State<SavedProfileScreen> {
     }
   }
 
-  @override
+    @override
   Widget build(BuildContext context) {
     final accounts = widget.accounts;
     final verifyingUser = widget.verifyingUser;
     final error = widget.error;
+    final compact =
+        !PlatformEnv.isDesktop || MediaQuery.of(context).size.width < 600;
+    final tile = compact ? 104.0 : 148.0;
+
     return Scaffold(
         backgroundColor: AppColors.bg,
         body: SafeArea(
@@ -5500,9 +5509,7 @@ class _SavedProfileScreenState extends State<SavedProfileScreen> {
             child: Column(children: [
               if (PlatformEnv.isDesktop)
                 Container(
-                    height: PlatformEnv.isDesktop ? 44 : 54,
-                    padding:
-                        EdgeInsets.only(top: PlatformEnv.isDesktop ? 0 : 8),
+                    height: 44,
                     decoration: const BoxDecoration(
                         color: AppColors.bg,
                         border:
@@ -5551,7 +5558,7 @@ class _SavedProfileScreenState extends State<SavedProfileScreen> {
                       final online = Api.instance.serverAvailable;
                       return Center(
                           child: SingleChildScrollView(
-                              padding: const EdgeInsets.all(32),
+                              padding: EdgeInsets.all(compact ? 16 : 32),
                               child: Column(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
@@ -5559,10 +5566,12 @@ class _SavedProfileScreenState extends State<SavedProfileScreen> {
                                         behavior: HitTestBehavior.opaque,
                                         onTap: _onTitleTap,
                                         child: Text("Who's watching?",
+                                            textAlign: TextAlign.center,
                                             style: GoogleFonts.cinzelDecorative(
-                                                fontSize: 42,
+                                                fontSize: compact ? 26 : 42,
                                                 fontWeight: FontWeight.w700,
-                                                letterSpacing: 1.4,
+                                                letterSpacing:
+                                                    compact ? 0.8 : 1.4,
                                                 color: Colors.white,
                                                 shadows: const [
                                                   Shadow(
@@ -5570,11 +5579,12 @@ class _SavedProfileScreenState extends State<SavedProfileScreen> {
                                                       blurRadius: 16,
                                                       offset: Offset(0, 3))
                                                 ]))),
-                                    const SizedBox(height: 12),
+                                    SizedBox(height: compact ? 8 : 12),
                                     Text('Select an Account to Proceed',
+                                        textAlign: TextAlign.center,
                                         style: GoogleFonts.rammettoOne(
-                                            fontSize: 13.0,
-                                            letterSpacing: 1.4,
+                                            fontSize: compact ? 10 : 13.0,
+                                            letterSpacing: compact ? 0.8 : 1.4,
                                             color: Colors.white.withAlpha(185),
                                             shadows: const [
                                               Shadow(
@@ -5582,15 +5592,16 @@ class _SavedProfileScreenState extends State<SavedProfileScreen> {
                                                   blurRadius: 12,
                                                   offset: Offset(0, 2))
                                             ])),
-                                    const SizedBox(height: 36),
+                                    SizedBox(height: compact ? 22 : 36),
                                     Wrap(
-                                        spacing: 28,
-                                        runSpacing: 24,
+                                        spacing: compact ? 16 : 28,
+                                        runSpacing: compact ? 16 : 24,
                                         alignment: WrapAlignment.center,
                                         children: [
                                           for (final acc in accounts)
                                             _SavedProfileTile(
                                                 account: acc,
+                                                size: tile,
                                                 verifying: verifyingUser ==
                                                     acc.username,
                                                 disabled: verifyingUser != null,
@@ -5601,36 +5612,38 @@ class _SavedProfileScreenState extends State<SavedProfileScreen> {
                                           if (accounts.length <
                                               SessionGate.maxProfiles)
                                             _AddProfileTile(
+                                                size: tile,
                                                 disabled: verifyingUser != null,
                                                 onTap: widget.onAddAccount),
                                         ]),
                                     if (!online) ...[
-                                      const SizedBox(height: 22),
+                                      const SizedBox(height: 18),
                                       Text(Api.instance.connectionStatus,
-                                          style: bodyStyle(13,
+                                          textAlign: TextAlign.center,
+                                          style: bodyStyle(12,
                                               color: AppColors.textDim))
                                     ],
                                     if (_manualNotice != null) ...[
-                                      const SizedBox(height: 14),
+                                      const SizedBox(height: 12),
                                       Text(_manualNotice!,
                                           textAlign: TextAlign.center,
-                                          style: bodyStyle(13,
+                                          style: bodyStyle(12.5,
                                               color: AppColors.primaryLight))
                                     ],
                                     if (error != null) ...[
-                                      const SizedBox(height: 16),
+                                      const SizedBox(height: 14),
                                       Text(error,
                                           textAlign: TextAlign.center,
-                                          style: bodyStyle(13.5,
+                                          style: bodyStyle(13,
                                               color: Colors.redAccent))
                                     ],
                                     if (!PlatformEnv.isWeb) ...[
-                                      const SizedBox(height: 36),
+                                      SizedBox(height: compact ? 24 : 36),
                                       OutlinedButton.icon(
                                           onPressed: widget.onDownloads,
                                           icon: const Icon(
                                               Icons.download_rounded,
-                                              size: 19),
+                                              size: 18),
                                           label: const Text('Downloads')),
                                     ],
                                   ])));
@@ -5643,11 +5656,13 @@ class _SavedProfileScreenState extends State<SavedProfileScreen> {
 class _SavedProfileTile extends StatefulWidget {
   const _SavedProfileTile(
       {required this.account,
+      required this.size,
       required this.verifying,
       required this.disabled,
       required this.onTap,
       required this.onRemove});
   final SavedAccount account;
+  final double size;
   final bool verifying;
   final bool disabled;
   final VoidCallback onTap;
@@ -5663,6 +5678,11 @@ class _SavedProfileTileState extends State<_SavedProfileTile> {
     final name = widget.account.label;
     final avatar = widget.account.avatarBytes;
     final initial = name.trim().isEmpty ? '?' : name.trim()[0].toUpperCase();
+    final s = widget.size;
+    final small = s < 130;
+    // Phones have no hover, so always show the sign-out badge there
+    final showRemove = !widget.disabled && (_hover || !PlatformEnv.isDesktop);
+
     return MouseRegion(
         cursor: widget.disabled
             ? SystemMouseCursors.basic
@@ -5677,13 +5697,14 @@ class _SavedProfileTileState extends State<_SavedProfileTile> {
                 curve: Curves.easeOutCubic,
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
                   SizedBox(
-                      width: 148,
-                      height: 148,
+                      width: s,
+                      height: s,
                       child: Stack(clipBehavior: Clip.none, children: [
                         AnimatedContainer(
                             duration: const Duration(milliseconds: 160),
                             decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(22),
+                                borderRadius:
+                                    BorderRadius.circular(small ? 18 : 22),
                                 color: AppColors.surfaceHigh,
                                 border: Border.all(
                                     color: _hover
@@ -5696,11 +5717,12 @@ class _SavedProfileTileState extends State<_SavedProfileTile> {
                                               ? AppColors.primary
                                               : Colors.black)
                                           .withAlpha(_hover ? 110 : 120),
-                                      blurRadius: _hover ? 30 : 18,
-                                      offset: const Offset(0, 10))
+                                      blurRadius: _hover ? 30 : 14,
+                                      offset: const Offset(0, 8))
                                 ]),
                             child: ClipRRect(
-                                borderRadius: BorderRadius.circular(19),
+                                borderRadius:
+                                    BorderRadius.circular(small ? 15 : 19),
                                 child: Stack(fit: StackFit.expand, children: [
                                   if (avatar != null)
                                     Image.memory(avatar,
@@ -5710,14 +5732,14 @@ class _SavedProfileTileState extends State<_SavedProfileTile> {
                                     Image.network(
                                       Api.instance
                                           .uri(
-                                              '/api/social/avatar/\${Uri.encodeComponent(widget.account.username)}')
+                                              '/api/social/avatar/${Uri.encodeComponent(widget.account.username)}')
                                           .toString(),
                                       headers: Api.instance.headers,
                                       fit: BoxFit.cover,
                                       gaplessPlayback: true,
                                       errorBuilder: (_, __, ___) => Center(
                                           child: Text(initial,
-                                              style: displayStyle(52,
+                                              style: displayStyle(small ? 38 : 52,
                                                   color:
                                                       AppColors.primaryLight))),
                                     ),
@@ -5729,7 +5751,7 @@ class _SavedProfileTileState extends State<_SavedProfileTile> {
                                                 color:
                                                     AppColors.primaryLight))),
                                 ]))),
-                        if (_hover && !widget.disabled)
+                        if (showRemove)
                           Positioned(
                               top: -6,
                               right: -6,
@@ -5741,20 +5763,21 @@ class _SavedProfileTileState extends State<_SavedProfileTile> {
                                       child: InkWell(
                                           customBorder: const CircleBorder(),
                                           onTap: widget.onRemove,
-                                          child: const Padding(
-                                              padding: EdgeInsets.all(6),
+                                          child: Padding(
+                                              padding:
+                                                  EdgeInsets.all(small ? 5 : 6),
                                               child: Icon(Icons.logout_rounded,
-                                                  size: 14,
+                                                  size: small ? 12 : 14,
                                                   color: Colors.white)))))),
                       ])),
-                  const SizedBox(height: 12),
+                  SizedBox(height: small ? 8 : 12),
                   SizedBox(
-                      width: 148,
+                      width: s,
                       child: Text(name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           textAlign: TextAlign.center,
-                          style: bodyStyle(17,
+                          style: bodyStyle(small ? 13.5 : 17,
                               weight: FontWeight.w700,
                               color:
                                   _hover ? Colors.white : AppColors.textDim))),
@@ -5763,7 +5786,9 @@ class _SavedProfileTileState extends State<_SavedProfileTile> {
 }
 
 class _AddProfileTile extends StatefulWidget {
-  const _AddProfileTile({required this.disabled, required this.onTap});
+  const _AddProfileTile(
+      {required this.size, required this.disabled, required this.onTap});
+  final double size;
   final bool disabled;
   final VoidCallback onTap;
   @override
@@ -5773,39 +5798,46 @@ class _AddProfileTile extends StatefulWidget {
 class _AddProfileTileState extends State<_AddProfileTile> {
   bool _hover = false;
   @override
-  Widget build(BuildContext context) => MouseRegion(
-      cursor:
-          widget.disabled ? SystemMouseCursors.basic : SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-          onTap: widget.disabled ? null : widget.onTap,
-          child: AnimatedScale(
-              scale: (_hover && !widget.disabled) ? 1.05 : 1.0,
-              duration: const Duration(milliseconds: 160),
-              curve: Curves.easeOutCubic,
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                AnimatedContainer(
-                    duration: const Duration(milliseconds: 160),
-                    width: 148,
-                    height: 148,
-                    decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(22),
-                        color:
-                            _hover ? AppColors.surfaceHigh : AppColors.surface,
-                        border: Border.all(
-                            color: _hover ? Colors.white : AppColors.line,
-                            width: _hover ? 2.5 : 1.5)),
-                    child: Icon(Icons.add_rounded,
-                        size: 52,
-                        color: _hover ? Colors.white : AppColors.textDim)),
-                const SizedBox(height: 12),
-                Text('Add Profile',
-                    style: bodyStyle(17,
-                        weight: FontWeight.w700,
-                        color: _hover ? Colors.white : AppColors.textDim)),
-              ]))));
+  Widget build(BuildContext context) {
+    final s = widget.size;
+    final small = s < 130;
+    return MouseRegion(
+        cursor: widget.disabled
+            ? SystemMouseCursors.basic
+            : SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+            onTap: widget.disabled ? null : widget.onTap,
+            child: AnimatedScale(
+                scale: (_hover && !widget.disabled) ? 1.05 : 1.0,
+                duration: const Duration(milliseconds: 160),
+                curve: Curves.easeOutCubic,
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  AnimatedContainer(
+                      duration: const Duration(milliseconds: 160),
+                      width: s,
+                      height: s,
+                      decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(small ? 18 : 22),
+                          color: _hover
+                              ? AppColors.surfaceHigh
+                              : AppColors.surface,
+                          border: Border.all(
+                              color: _hover ? Colors.white : AppColors.line,
+                              width: _hover ? 2.5 : 1.5)),
+                      child: Icon(Icons.add_rounded,
+                          size: small ? 38 : 52,
+                          color: _hover ? Colors.white : AppColors.textDim)),
+                  SizedBox(height: small ? 8 : 12),
+                  Text('Add Profile',
+                      style: bodyStyle(small ? 13.5 : 17,
+                          weight: FontWeight.w700,
+                          color: _hover ? Colors.white : AppColors.textDim)),
+                ]))));
+  }
 }
+
 
 class _CinemaGrainPainter extends CustomPainter {
   const _CinemaGrainPainter();

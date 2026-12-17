@@ -467,7 +467,7 @@ class CastService extends ChangeNotifier {
 class PlayerHub extends ChangeNotifier {
   PlayerHub._() {
     _wire();
-    PlayerPrefs.instance.addListener(applyPrefs);
+    PlayerPrefs.instance.addListener(_onPrefsChanged);
   }
   static final PlayerHub instance = PlayerHub._();
 
@@ -575,7 +575,9 @@ class PlayerHub extends ChangeNotifier {
       'position': position.value.inMilliseconds / 1000.0,
       'rate': PlayerPrefs.instance.speed,
       'volume': PlayerPrefs.instance.volume,
-      'url': hasMedia ? _pipUrl(subLabel).replaceFirst(RegExp(r'&start=\d+'), '') : '',
+      'url': hasMedia
+          ? _pipUrl(subLabel).replaceFirst(RegExp(r'&start=\d+'), '')
+          : '',
       'subtitleLabel': subLabel,
       'headers': Api.instance.headers,
     }).catchError((_) {}));
@@ -710,7 +712,38 @@ class PlayerHub extends ChangeNotifier {
     }
   }
 
-  Future<void> applyPrefs() async {
+  // Prefs changes (volume, speed, sub delay...) fire once per key repeat.
+  // Applying them used to queue up one full set of native calls per repeat,
+  // so the player kept lagging after the key was released. Now only one run
+  // is ever in flight, repeats collapse into a single follow-up run, and only
+  // values that really changed are sent to the player.
+  bool _applyRunning = false;
+  bool _applyDirty = false;
+  bool _applyForce = false;
+  Object? _lastVol;
+  double? _lastRate;
+  String? _lastDelay;
+
+  void _onPrefsChanged() => unawaited(applyPrefs());
+
+  Future<void> applyPrefs({bool force = false}) async {
+    _applyDirty = true;
+    if (force) _applyForce = true;
+    if (_applyRunning) return;
+    _applyRunning = true;
+    try {
+      while (_applyDirty) {
+        _applyDirty = false;
+        final f = _applyForce;
+        _applyForce = false;
+        await _applyPrefsOnce(f);
+      }
+    } finally {
+      _applyRunning = false;
+    }
+  }
+
+  Future<void> _applyPrefsOnce(bool force) async {
     final p = PlayerPrefs.instance;
     final cast = CastService.instance;
     if (cast.isCasting) {
@@ -720,18 +753,29 @@ class PlayerHub extends ChangeNotifier {
       unawaited(cast.sendControl('ZOOM', p.zoom));
       return;
     }
-    await player.setRate(p.speed);
-    await player.setVolume(
-        (PlatformEnv.isWeb ? p.volume.clamp(0, 100) : p.volume).toDouble());
-    if (PlatformEnv.isWeb) applyWebAudioBoost(p.volume);
-    final n = player.platform;
-    if (n is NativePlayer) {
-      try {
-        await (n as dynamic)
-            .setProperty('sub-delay', p.subDelay.toStringAsFixed(1));
-      } catch (_) {}
+    final vol = p.volume;
+    final rate = p.speed;
+    final delay = p.subDelay.toStringAsFixed(1);
+    if (force || _lastVol != vol) {
+      _lastVol = vol;
+      await player
+          .setVolume((PlatformEnv.isWeb ? vol.clamp(0, 100) : vol).toDouble());
+      if (PlatformEnv.isWeb) applyWebAudioBoost(vol);
     }
-    _updateTriple(position.value);
+    if (force || _lastRate != rate) {
+      _lastRate = rate;
+      await player.setRate(rate);
+    }
+    if (force || _lastDelay != delay) {
+      _lastDelay = delay;
+      final n = player.platform;
+      if (n is NativePlayer) {
+        try {
+          await (n as dynamic).setProperty('sub-delay', delay);
+        } catch (_) {}
+      }
+      _updateTriple(position.value);
+    }
   }
 
   /// A short message for the notch that drops from the top of the player.
@@ -813,7 +857,7 @@ class PlayerHub extends ChangeNotifier {
         s = await _savedPosition(progressPath);
       }
       await player.open(Media(localFile, start: Duration(seconds: s.round())));
-      await applyPrefs();
+      await applyPrefs(force: true);
       final dlTask =
           Downloads.instance.taskFor(item.category, progressPath ?? item.path);
       if (dlTask != null && dlTask.subtitles.isNotEmpty) {
@@ -930,7 +974,7 @@ class PlayerHub extends ChangeNotifier {
     await player.open(Media(webStream,
         httpHeaders: PlatformEnv.isWeb ? null : Api.instance.headers,
         start: Duration(seconds: resume.round())));
-    await applyPrefs();
+    await applyPrefs(force: true);
     _loadSubtitles(rel);
     _loadIntro();
     _loadComments();
@@ -2486,6 +2530,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   int _flashSide = 0; // -1 left, 1 right
   int _flashSeconds = 0;
   int _flashSerial = 0;
+  final ValueNotifier<int> _flashTick = ValueNotifier<int>(0);
   DateTime _btnDown = DateTime.fromMillisecondsSinceEpoch(0);
   int _holdSide = 0; // -1 = 2x rewind, 1 = 2x speed, 0 = none
   double _preHoldRate = 1.0;
@@ -2601,6 +2646,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _flashTimer?.cancel();
     _singleTapTimer?.cancel();
     _rewindHoldTimer?.cancel();
+    _flashTick.dispose();
     _drawer.dispose();
     CastService.instance.removeListener(_onCastChange);
     _bob.dispose();
@@ -2824,18 +2870,19 @@ class _PlayerScreenState extends State<PlayerScreen>
     hub.seekBy(seconds);
     if (!bubble) return;
     final side = seconds < 0 ? -1 : 1;
-    setState(() {
-      if (_flashSide == side && (_flashTimer?.isActive ?? false)) {
-        _flashSeconds += seconds;
-      } else {
-        _flashSeconds = seconds;
-      }
-      _flashSide = side;
-      _flashSerial++;
-    });
+    if (_flashSide == side && (_flashTimer?.isActive ?? false)) {
+      _flashSeconds += seconds;
+    } else {
+      _flashSeconds = seconds;
+    }
+    _flashSide = side;
+    _flashSerial++;
+    _flashTick.value++;
     _flashTimer?.cancel();
     _flashTimer = Timer(const Duration(milliseconds: 800), () {
-      if (mounted) setState(() => _flashSide = 0);
+      if (!mounted) return;
+      _flashSide = 0;
+      _flashTick.value++;
     });
   }
 
@@ -3212,7 +3259,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: Listenable.merge(
-          [hub, prefs, notch, hub.commentTyping, CastService.instance]),
+          [hub, notch, hub.commentTyping, CastService.instance]),
       builder: (context, _) {
         return Focus(
           focusNode: _mainFocus,
@@ -3398,13 +3445,16 @@ class _PlayerScreenState extends State<PlayerScreen>
                 Stack(fit: StackFit.expand, clipBehavior: Clip.none, children: [
               IgnorePointer(
                 child: RectReporter(
-                  child: Video(
-                    pauseUponEnteringBackgroundMode: !PlatformEnv.isIOS,
-                    controller: hub.video,
-                    controls: NoVideoControls,
-                    fit: zoomFits[prefs.zoom],
-                    subtitleViewConfiguration:
-                        const SubtitleViewConfiguration(visible: false),
+                  child: ListenableBuilder(
+                    listenable: prefs,
+                    builder: (context, _) => Video(
+                      pauseUponEnteringBackgroundMode: !PlatformEnv.isIOS,
+                      controller: hub.video,
+                      controls: NoVideoControls,
+                      fit: zoomFits[prefs.zoom],
+                      subtitleViewConfiguration:
+                          const SubtitleViewConfiguration(visible: false),
+                    ),
                   ),
                 ),
               ),
@@ -3503,7 +3553,10 @@ class _PlayerScreenState extends State<PlayerScreen>
                       ]),
                 ),
               ),
-              _flashBubble(),
+              ValueListenableBuilder<int>(
+                valueListenable: _flashTick,
+                builder: (_, __, ___) => _flashBubble(),
+              ),
               _drawerLayer(),
               _nextNotch(),
               _HudNotch(hub: hub),
@@ -3527,9 +3580,10 @@ class _PlayerScreenState extends State<PlayerScreen>
   // ----------------------------------------------------- subtitles (own look)
 
   Widget _subtitleLayer(Size size) {
-    return ValueListenableBuilder<String>(
-      valueListenable: hub.subtitleText,
-      builder: (context, text, _) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([hub.subtitleText, prefs]),
+      builder: (context, _) {
+        final text = hub.subtitleText.value;
         final scale = (size.height / 1080).clamp(0.55, 1.4).toDouble();
         // height 0 = the very bottom of the screen; the controls draw on top of this layer
         return Positioned(
